@@ -1,0 +1,166 @@
+# FPL Rules Configuration for 2026/27 Season
+# Each value carries `verified: false` until confirmed against official FPL rules page
+# Any output depending on an unverified rule includes a warning
+
+# Season identifier
+season: "2026-27"
+
+# Points scoring (per position where applicable)
+points:
+  # Appearance
+  appearance_under_60: 1
+  appearance_60_plus: 2
+
+  # Goals
+  goal_gk: 6
+  goal_def: 6
+  goal_mid: 5
+  goal_fwd: 4
+
+  # Assists
+  assist: 3
+
+  # Clean sheets
+  clean_sheet_gk: 4
+  clean_sheet_def: 4
+  clean_sheet_mid: 1
+
+  # Goals conceded (per 2 goals for GK/DEF)
+  goals_conceded_gk_def: -1  # per 2 goals
+
+  # Saves (per 3 saves)
+  saves_per_3: 1
+
+  # Penalty save
+  penalty_save: 5
+
+  # Penalty miss
+  penalty_miss: -2
+
+  # Bonus (3/2/1 by BPS rank, ties share band, next band skipped)
+  bonus_1st: 3
+  bonus_2nd: 2
+  bonus_3rd: 1
+
+  # Cards
+  yellow_card: -1
+  red_card: -3
+
+  # Own goal
+  own_goal: -2
+
+  # Defensive contribution (CBIT/CBIRT)
+  defcon_points: 2  # flat 2 points when threshold reached
+
+  verified: false
+
+# DEFCON thresholds (binary, not proportional)
+# GK excluded. CBIT for DEF, CBIRT for MID/FWD
+defcon:
+  cbit_threshold_def: 10      # Clearances + Blocks + Interceptions + Tackles for DEF
+  cbirt_threshold_mid_fwd: 12  # Clearances + Blocks + Interceptions + Recoveries + Tackles for MID/FWD
+  verified: false
+
+# Free transfers
+free_transfers:
+  accrual_per_gw: 1
+  max_accumulated: 2
+  hit_cost_points: 4
+  verified: true
+
+# Squad constraints
+squad:
+  size: 15
+  max_per_club: 3
+  formation_min:
+    gk: 1
+    def: 3
+    mid: 2
+    fwd: 1
+  formation_max:
+    gk: 1
+    def: 5
+    mid: 5
+    fwd: 3
+  verified: true
+
+# Chip configuration
+chips:
+  # Two chip sets per season
+  # Set 1: GW1-19 (expires after GW19 deadline)
+  # Set 2: GW20-38
+  # Each set has: 1 Wildcard, 1 Free Hit, 1 Bench Boost, 1 Triple Captain
+  # Unused Set 1 chips do NOT carry over to Set 2
+  # Only one chip per GW
+  chip_sets:
+    - gws: [1, 19]
+      chips:
+        wildcard: 1
+        freehit: 1
+        benchboost: 1
+        triplecaptain: 1
+    - gws: [20, 38]
+      chips:
+        wildcard: 1
+        freehit: 1
+        benchboost: 1
+        triplecaptain: 1
+  verified: false
+
+# Auto-substitution rules
+autosub:
+  # GK: starter with 0 mins replaced only by bench GK
+  # Outfield: replaced in bench priority order, only if legal formation results
+  # Bench player with 0 mins is skipped; try next priority
+  # No legal sub: 0-min starter stays and scores 0 (no penalty)
+  # Timing: starter subbed only after his match is finished/confirmed not played
+  # Pending match = not yet played, not "0 minutes"
+  verified: true
+
+# Captain rules
+captain:
+  # If C plays 0 mins, VC takes captaincy
+  # If C and VC both play 0 mins, nobody is doubled
+  # Triple Captain with C at 0 mins: VC inherits chip multiplier?
+  #   Config value: vc_inherits_chip_multiplier (true = x3, false = x2)
+  #   Determine from real data (find TC GW where captain blanked)
+  vc_inherits_chip_multiplier: false  # TBD from real data
+  verified: false
+
+# Bench Boost: all 15 players count
+bench_boost:
+  all_players_count: true
+  verified: true
+
+# Provisional bonus handling
+provisional:
+  # If GW finished but provisional (bonus may change), warn in every output
+  # Confirm from data where provisional flag lives:
+  #   event-level: finished_provisional / data_checked
+  #   fixture-level: data_checked
+  warn_on_provisional: true
+  verified: false
+
+# Chance of playing next round handling
+chance_of_playing:
+  # null = "no news", not 0
+  # Fall back to status: 'a' = available; other (i,s,u,n) with null chance = "uncertain"
+  # Exclude from recommendations only when status indicates unavailable
+  # Log every such decision
+  verified: true
+
+# Sell price calculation
+sell_price:
+  # Buy price + half of rise, rounded down to tenth
+  # No login available, so label "estimated sell price" and show buy price used
+  verified: true
+
+# Fixture invariant
+fixtures:
+  # For every (player_id, gw) all references resolve to same fixture_id
+  # Fail loudly otherwise
+  verified: true
+
+# Money: integer tenths (£4.5m = 45)
+money_tenths: true
+verified: true

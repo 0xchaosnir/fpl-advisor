@@ -1,0 +1,60 @@
+# FPL Advisor Settings
+# Copy to config/settings.yaml and adjust as needed
+
+# FPL Manager ID
+team_id: 2219909
+
+# Display timezone for output (UTC-aware datetimes converted at display time)
+display_timezone: "UTC"
+
+# Model version (semver) - bump on any weight/formula change
+model_version: "1.0.0"
+
+# Schema version (semver) - bump on breaking JSON changes
+schema_version: "1.0.0"
+
+# Data freshness limits (hours)
+freshness_limits:
+  bootstrap: 4
+  fixtures: 4
+  live: 4
+  element_summary: 24
+  entry: 4
+  entry_history: 4
+  entry_transfers: 4
+  picks: 4
+
+# Looser limit when no GW is live or pending (hours)
+freshness_limit_idle: 24
+
+# xPts configuration
+xpts:
+  lookback_gws: 6
+  decay_half_life_gws: 3
+  horizon_gws: 5
+  min_gws_for_confidence: 6
+  simulation_draws: 1000
+  naive_baseline: "ep_next"
+
+# Transfer configuration
+transfers:
+  candidate_pool: "auto"  # "auto", "explicit", "watchlist"
+  margin_vs_median: 0.5
+  max_candidates_per_position: 5
+  hit_cost_points: 4
+
+# Chip configuration
+chips:
+  warn_expiring_gws_before: 3
+
+# Logging
+logging:
+  level: "INFO"
+  format: "json"  # "json" or "console"
+
+# Paths (relative to base path)
+paths:
+  raw_dir: "raw"
+  data_dir: "data"
+  snapshots_dir: "snapshots"
+  config_dir: "config"
