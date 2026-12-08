@@ -263,6 +263,10 @@ class Database:
             rows = conn.execute(sql, params).fetchall()
             return [dict(row) for row in rows]
 
+    def get_team(self, team_id: int) -> Optional[Dict[str, Any]]:
+        """Get team by ID."""
+        return self.fetchone("SELECT * FROM teams WHERE team_id = ?", (team_id,))
+
     # Teams
     def upsert_team(self, team: Dict[str, Any]) -> None:
         """Insert or update team."""

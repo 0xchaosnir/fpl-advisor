@@ -1,0 +1,20 @@
+{
+  "id": 123,
+  "joined_time": "2020-01-01T00:00:00Z",
+  "started_event": 1,
+  "favourite_team": 1,
+  "player_first_name": "Test",
+  "player_last_name": "User",
+  "player_region_id": 1,
+  "player_region_name": "Region",
+  "years_active": 5,
+  "name": "Test Team",
+  "name_change_blocked": false,
+  "entered_events": [
+    1
+  ],
+  "kit": "kit",
+  "last_deadline_bank": 0,
+  "last_deadline_value": 1000,
+  "last_deadline_total_transfers": 0
+}

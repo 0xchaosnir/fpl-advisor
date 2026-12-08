@@ -47,11 +47,17 @@ class Normalizer:
         """Normalize live data for a gameweek."""
         for element in live.elements:
             stats = element.stats
+
+            # Get fixture_id from explain (first entry)
+            fixture_id = None
+            if element.explain:
+                fixture_id = element.explain[0].fixture
+
             # Build player_gw record
             player_gw = {
                 "player_id": element.id,
                 "gameweek": gameweek,
-                "fixture_id": None,  # Will be resolved later
+                "fixture_id": fixture_id,
                 "minutes": stats.minutes,
                 "started": stats.starts > 0,
                 "points": stats.total_points,
