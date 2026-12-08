@@ -19,6 +19,7 @@ from fpl_advisor.paths import Paths, get_paths, set_paths
 from fpl_advisor.services.context import ServiceContext, get_context, set_context, reset_context
 from fpl_advisor.services.health import HealthService
 from fpl_advisor.validate.runner import ValidationRunner
+from fpl_advisor.domain.review import ReviewEngine
 from fpl_advisor.cli.schemas import create_base_output, GwContext
 
 app = typer.Typer(
@@ -313,14 +314,135 @@ def squad(
         output_rich(output.to_dict())
 
 
-# Placeholder commands for future phases
 @app.command()
 def review(
     gw: Optional[int] = typer.Option(None, "--gw", "-g", help="Gameweek to review"),
-    format: str = typer.Option("rich", "--format", "-f", help="Output format"),
+    format: str = typer.Option("rich", "--format", "-f", help="Output format (rich/json/plain)"),
+    allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
 ):
-    """Review a gameweek (Phase 5)."""
-    console.print("[yellow]Not implemented yet - Phase 5[/yellow]")
+    """Review a gameweek with full score breakdown and reconciliation."""
+    ctx = get_context()
+
+    # Determine GW
+    if gw is None:
+        health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+        health_result = health_service.check()
+        gw = health_result.gw_context["review_gw"] or health_result.gw_context["live_gw"]
+
+    if gw is None:
+        console.print("[red]No gameweek determined[/red]")
+        raise typer.Exit(1)
+
+    # Validate
+    try:
+        result = ctx.validator.run_for_gameweek(gw, allow_stale=allow_stale, require_reconciliation=True)
+    except Exception as e:
+        console.print(f"[red]Validation failed: {e}[/red]")
+        raise typer.Exit(1)
+
+    # Generate review
+    review_engine = ReviewEngine(ctx.db)
+    try:
+        review_result = review_engine.review_gameweek(gw)
+    except Exception as e:
+        console.print(f"[red]Review failed: {e}[/red]")
+        raise typer.Exit(1)
+
+    # Build output
+    gw_context = GwContext(
+        review_gw=gw,
+        decision_gw=gw,
+        live_gw=gw,
+        reason="cli_override" if gw else "clock_derived",
+        status=review_result.gw_status,
+        deadline_utc=None,
+        season=ctx.rules.season,
+    )
+
+    # Build players output
+    players_output = []
+    for p in review_result.players:
+        players_output.append({
+            "slot": p.slot,
+            "player_id": p.player_id,
+            "name": p.name,
+            "position": p.position,
+            "team": p.team,
+            "minutes": p.minutes,
+            "started": p.started,
+            "raw_points": p.raw_points,
+            "multiplier": p.multiplier,
+            "counted_points": p.counted_points,
+            "breakdown": p.breakdown,
+            "is_captain": p.is_captain,
+            "is_vice_captain": p.is_vice_captain,
+            "autosub_in": p.autosub,
+            "autosub_out": p.autosub_out,
+            "original_slot": p.original_slot,
+        })
+
+    output = create_base_output(
+        command="review",
+        gw_context=gw_context,
+        data_as_of={},  # TODO: populate
+        model_version=ctx.settings.model_version,
+        result={
+            "gameweek": gw,
+            "chip": review_result.chip,
+            "official_points": review_result.official_points,
+            "computed_points": review_result.computed_points,
+            "transfers_cost": review_result.transfers_cost,
+            "points_on_bench": review_result.points_on_bench,
+            "reconciliation_match": review_result.reconciliation_match,
+            "reconciliation_details": review_result.reconciliation_details,
+            "players": players_output,
+            "autosubs": [
+                {
+                    "out_player": s["out_player"],
+                    "out_slot": s["out_slot"],
+                    "in_player": s["in_player"],
+                    "in_slot": s["in_slot"],
+                }
+                for s in review_result.autosub_result.triggered
+            ],
+            "formation_before": review_result.autosub_result.formation_before,
+            "formation_after": review_result.autosub_result.formation_after,
+            "skipped_bench": review_result.autosub_result.skipped_bench,
+            "captain": {
+                "effective_captain": review_result.captain_result.effective_captain,
+                "multiplier": review_result.captain_result.multiplier,
+                "fallback_used": review_result.captain_result.fallback_used,
+                "reason": review_result.captain_result.reason,
+                "is_triple_captain": review_result.captain_result.is_triple_captain,
+            },
+        },
+        reasons=[],
+        warnings=result.freshness_warnings + result.fixture_warnings + result.squad_warnings,
+    )
+
+    if format == "json":
+        output_json(output.to_dict())
+    elif format == "plain":
+        console.print(f"GW{gw} Review")
+        console.print(f"  Official: {review_result.official_points}, Computed: {review_result.computed_points}")
+        console.print(f"  Reconciliation: {'MATCH' if review_result.reconciliation_match else 'MISMATCH'} - {review_result.reconciliation_details}")
+        console.print(f"  Chip: {review_result.chip or 'None'}")
+        console.print(f"  Transfers cost: {review_result.transfers_cost}")
+        console.print(f"  Points on bench: {review_result.points_on_bench}")
+        console.print("\nPlayers:")
+        for p in review_result.players:
+            cap = " (C)" if p.is_captain else " (VC)" if p.is_vice_captain else ""
+            auto_in = " [AUTO-IN]" if p.autosub else ""
+            auto_out = " [AUTO-OUT]" if p.autosub_out else ""
+            console.print(
+                f"  {p.slot:2d}. {p.name} ({p.position}, {p.team}) "
+                f"{p.minutes}min {p.raw_points}pts x{p.multiplier} = {p.counted_points}{cap}{auto_in}{auto_out}"
+            )
+    else:
+        output_rich(output.to_dict())
+
+    if not review_result.reconciliation_match:
+        raise typer.Exit(1)
 
 
 @app.command()
