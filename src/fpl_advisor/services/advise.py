@@ -1,4 +1,4 @@
-"""Advice service - captain, transfers, compare recommendations."""
+"""Advice service - captain, transfers, compare, chips recommendations."""
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -6,6 +6,7 @@ from ..domain.captain import determine_captain, CaptainResult
 from ..domain.fixtures import FixturesModel
 from ..domain.minutes import MinutesModel
 from ..domain.xpts import XptsEngine, PlayerXpts
+from ..domain.chips import ChipsService
 from ..domain.rules import get_rules_engine
 from ..data.db import Database
 
@@ -436,3 +437,8 @@ class AdviceService:
     def _team_name(self, team_id: int) -> str:
         team = self.db.fetchone("SELECT short_name FROM teams WHERE team_id = ?", (team_id,))
         return team["short_name"] if team else str(team_id)
+
+    def get_chips_advice(self, gameweek: int):
+        """Get chips advice for a gameweek."""
+        chips_service = ChipsService(self.db, self.fixtures, self.minutes, self.xpts)
+        return chips_service.analyze(gameweek)

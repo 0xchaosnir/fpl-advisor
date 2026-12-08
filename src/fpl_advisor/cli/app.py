@@ -23,6 +23,7 @@ from fpl_advisor.domain.review import ReviewEngine
 from fpl_advisor.domain.fixtures import FixturesModel
 from fpl_advisor.domain.minutes import MinutesModel
 from fpl_advisor.domain.xpts import XptsEngine
+from fpl_advisor.domain.chips import ChipsService
 from fpl_advisor.services.advise import AdviceService
 from fpl_advisor.cli.schemas import create_base_output, GwContext
 
@@ -451,14 +452,14 @@ def review(
 
 @app.command()
 def plan(
-    subcommand: str = typer.Argument(..., help="Subcommand: captain, transfers, compare"),
+    subcommand: str = typer.Argument(..., help="Subcommand: captain, transfers, compare, chips"),
     gw: Optional[int] = typer.Option(None, "--gw", "-g", help="Gameweek (default: next)"),
     format: str = typer.Option("rich", "--format", "-f", help="Output format (rich/json/plain)"),
     allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
     out_player: Optional[int] = typer.Option(None, "--out", help="Player ID to transfer out (for compare)"),
     in_player: Optional[int] = typer.Option(None, "--in", help="Player ID to transfer in (for compare)"),
 ):
-    """Plan for next gameweek: captain, transfers, compare."""
+    """Plan for next gameweek: captain, transfers, compare, chips."""
     ctx = get_context()
 
     # Determine GW
@@ -652,8 +653,74 @@ def plan(
             warnings=[],
         )
 
+    elif subcommand == "chips":
+        chips_advice = advice_service.get_chips_advice(gw)
+
+        output = create_base_output(
+            command="plan chips",
+            gw_context=gw_context,
+            data_as_of={},
+            model_version=ctx.settings.model_version,
+            result={
+                "gameweek": gw,
+                "blank_double_gws": [
+                    {
+                        "gameweek": bd.gameweek,
+                        "type": bd.type,
+                        "teams_blank": bd.teams_blank,
+                        "teams_double": bd.teams_double,
+                        "affected_players": bd.affected_players,
+                    }
+                    for bd in chips_advice.blank_double_gws
+                ],
+                "chip_status": [
+                    {
+                        "name": cs.name,
+                        "available": cs.available,
+                        "used_gw": cs.used_gw,
+                        "half_season": cs.half_season,
+                        "gws_remaining": cs.gws_remaining,
+                        "expires_gw": cs.expires_gw,
+                    }
+                    for cs in chips_advice.chip_status
+                ],
+                "fh_recommendation": {
+                    "target_gw": chips_advice.fh_recommendation.target_gw,
+                    "reason": chips_advice.fh_recommendation.reason,
+                    "blank_teams": chips_advice.fh_recommendation.blank_teams,
+                    "blank_players_count": chips_advice.fh_recommendation.blank_players_count,
+                    "xpts_gain_vs_normal": chips_advice.fh_recommendation.xpts_gain_vs_normal,
+                } if chips_advice.fh_recommendation else None,
+                "bb_candidates": [
+                    {
+                        "gameweek": c.gameweek,
+                        "bench_xpts": c.bench_xpts,
+                        "bench_ci_90": c.bench_ci_90,
+                        "net_gain_vs_normal": c.net_gain_vs_normal,
+                        "reason": c.reason,
+                    }
+                    for c in chips_advice.bb_candidates
+                ],
+                "tc_candidates": [
+                    {
+                        "gameweek": c.gameweek,
+                        "player_id": c.player_id,
+                        "player_name": c.player_name,
+                        "captain_xpts": c.captain_xpts,
+                        "triple_xpts": c.triple_xpts,
+                        "net_gain_vs_normal": c.net_gain_vs_normal,
+                        "reason": c.reason,
+                    }
+                    for c in chips_advice.tc_candidates
+                ],
+                "warnings": chips_advice.warnings,
+            },
+            reasons=[],
+            warnings=chips_advice.warnings,
+        )
+
     else:
-        console.print(f"[red]Unknown subcommand: {subcommand}. Use: captain, transfers, compare[/red]")
+        console.print(f"[red]Unknown subcommand: {subcommand}. Use: captain, transfers, compare, chips[/red]")
         raise typer.Exit(1)
 
     if format == "json":
@@ -701,6 +768,113 @@ def plan(
             console.print(f"  Valid: {comp.valid}")
             if comp.validation_errors:
                 console.print(f"  Errors: {', '.join(comp.validation_errors)}")
+
+        elif subcommand == "chips":
+            chips_advice = advice_service.get_chips_advice(gw)
+
+            output = create_base_output(
+                command="plan chips",
+                gw_context=gw_context,
+                data_as_of={},
+                model_version=ctx.settings.model_version,
+                result={
+                    "gameweek": gw,
+                    "blank_double_gws": [
+                        {
+                            "gameweek": bd.gameweek,
+                            "type": bd.type,
+                            "teams_blank": bd.teams_blank,
+                            "teams_double": bd.teams_double,
+                            "affected_players": bd.affected_players,
+                        }
+                        for bd in chips_advice.blank_double_gws
+                    ],
+                    "chip_status": [
+                        {
+                            "name": cs.name,
+                            "available": cs.available,
+                            "used_gw": cs.used_gw,
+                            "half_season": cs.half_season,
+                            "gws_remaining": cs.gws_remaining,
+                            "expires_gw": cs.expires_gw,
+                        }
+                        for cs in chips_advice.chip_status
+                    ],
+                    "fh_recommendation": {
+                        "target_gw": chips_advice.fh_recommendation.target_gw,
+                        "reason": chips_advice.fh_recommendation.reason,
+                        "blank_teams": chips_advice.fh_recommendation.blank_teams,
+                        "blank_players_count": chips_advice.fh_recommendation.blank_players_count,
+                        "xpts_gain_vs_normal": chips_advice.fh_recommendation.xpts_gain_vs_normal,
+                    } if chips_advice.fh_recommendation else None,
+                    "bb_candidates": [
+                        {
+                            "gameweek": c.gameweek,
+                            "bench_xpts": c.bench_xpts,
+                            "bench_ci_90": c.bench_ci_90,
+                            "net_gain_vs_normal": c.net_gain_vs_normal,
+                            "reason": c.reason,
+                        }
+                        for c in chips_advice.bb_candidates
+                    ],
+                    "tc_candidates": [
+                        {
+                            "gameweek": c.gameweek,
+                            "player_id": c.player_id,
+                            "player_name": c.player_name,
+                            "captain_xpts": c.captain_xpts,
+                            "triple_xpts": c.triple_xpts,
+                            "net_gain_vs_normal": c.net_gain_vs_normal,
+                            "reason": c.reason,
+                        }
+                        for c in chips_advice.tc_candidates
+                    ],
+                    "warnings": chips_advice.warnings,
+                },
+                reasons=[],
+                warnings=chips_advice.warnings,
+            )
+
+            if format == "json":
+                output_json(output.to_dict())
+            elif format == "plain":
+                console.print(f"GW{gw} Chips Analysis:")
+
+                if chips_advice.blank_double_gws:
+                    console.print("\n  Blank/Double GWs:")
+                    for bd in chips_advice.blank_double_gws:
+                        console.print(f"  GW{bd.gameweek}: {bd.type.upper()} - {bd.affected_players} players affected")
+                        if bd.teams_blank:
+                            console.print(f"    Blank teams: {', '.join(map(str, bd.teams_blank))}")
+                        if bd.teams_double:
+                            console.print(f"    Double teams: {', '.join(map(str, bd.teams_double))}")
+                else:
+                    console.print("\n  No blank/double GWs detected in horizon")
+
+                console.print("\n  Chip Status:")
+                for cs in chips_advice.chip_status:
+                    status = "Available" if cs.available else f"Used GW{cs.used_gw}"
+                    console.print(f"  {cs.name} (Set {cs.half_season}): {status} - expires GW{cs.expires_gw} ({cs.gws_remaining} GWs left)")
+
+                if chips_advice.fh_recommendation:
+                    fh = chips_advice.fh_recommendation
+                    console.print(f"\n  Free Hit Target: GW{fh.target_gw} (+{fh.xpts_gain_vs_normal:.1f} xPts)")
+                    console.print(f"    {fh.reason}")
+
+                if chips_advice.bb_candidates:
+                    console.print("\n  Bench Boost Candidates:")
+                    for c in chips_advice.bb_candidates:
+                        console.print(f"  GW{c.gameweek}: Bench xPts {c.bench_xpts:.1f} (CI {c.bench_ci_90[0]:.1f}-{c.bench_ci_90[1]:.1f}) - Gain: +{c.net_gain_vs_normal:.1f}")
+
+                if chips_advice.tc_candidates:
+                    console.print("\n  Triple Captain Candidates:")
+                    for c in chips_advice.tc_candidates[:3]:
+                        console.print(f"  GW{c.gameweek}: {c.player_name} - Triple: {c.triple_xpts:.1f} (Gain: +{c.net_gain_vs_normal:.1f})")
+
+                if chips_advice.warnings:
+                    console.print("\n  Warnings:")
+                    for w in chips_advice.warnings:
+                        console.print(f"  ⚠ {w}")
 
     else:
         output_rich(output.to_dict())
