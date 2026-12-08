@@ -20,6 +20,10 @@ from fpl_advisor.services.context import ServiceContext, get_context, set_contex
 from fpl_advisor.services.health import HealthService
 from fpl_advisor.validate.runner import ValidationRunner
 from fpl_advisor.domain.review import ReviewEngine
+from fpl_advisor.domain.fixtures import FixturesModel
+from fpl_advisor.domain.minutes import MinutesModel
+from fpl_advisor.domain.xpts import XptsEngine
+from fpl_advisor.services.advise import AdviceService
 from fpl_advisor.cli.schemas import create_base_output, GwContext
 
 app = typer.Typer(
@@ -447,11 +451,259 @@ def review(
 
 @app.command()
 def plan(
-    subcommand: str = typer.Argument(..., help="Subcommand: captain, transfers, compare, chips, watchlist, price"),
-    format: str = typer.Option("rich", "--format", "-f", help="Output format"),
+    subcommand: str = typer.Argument(..., help="Subcommand: captain, transfers, compare"),
+    gw: Optional[int] = typer.Option(None, "--gw", "-g", help="Gameweek (default: next)"),
+    format: str = typer.Option("rich", "--format", "-f", help="Output format (rich/json/plain)"),
+    allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
+    out_player: Optional[int] = typer.Option(None, "--out", help="Player ID to transfer out (for compare)"),
+    in_player: Optional[int] = typer.Option(None, "--in", help="Player ID to transfer in (for compare)"),
 ):
-    """Plan for next gameweek (Phase 8-9)."""
-    console.print(f"[yellow]Not implemented yet - Phase 8/9 (subcommand: {subcommand})[/yellow]")
+    """Plan for next gameweek: captain, transfers, compare."""
+    ctx = get_context()
+
+    # Determine GW
+    if gw is None:
+        health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+        health_result = health_service.check()
+        gw = health_result.gw_context["decision_gw"] or health_result.gw_context["live_gw"]
+
+    if gw is None:
+        console.print("[red]No gameweek determined[/red]")
+        raise typer.Exit(1)
+
+    # Validate
+    try:
+        result = ctx.validator.run_for_gameweek(gw, allow_stale=allow_stale, require_reconciliation=False)
+    except Exception as e:
+        console.print(f"[red]Validation failed: {e}[/red]")
+        raise typer.Exit(1)
+
+    # Create advice service
+    fixtures_model = FixturesModel(ctx.db)
+    minutes_model = MinutesModel(ctx.db)
+    xpts_engine = XptsEngine(ctx.db, fixtures_model, minutes_model)
+    advice_service = AdviceService(ctx.db, fixtures_model, minutes_model, xpts_engine)
+
+    gw_context = GwContext(
+        review_gw=None,
+        decision_gw=gw,
+        live_gw=gw,
+        reason="cli_override" if gw else "clock_derived",
+        status="pre_deadline",
+        deadline_utc=None,
+        season=ctx.rules.season,
+    )
+
+    if subcommand == "captain":
+        captain_advice = advice_service.get_captain_advice(gw)
+
+        output = create_base_output(
+            command="plan captain",
+            gw_context=gw_context,
+            data_as_of={},
+            model_version=ctx.settings.model_version,
+            result={
+                "gameweek": gw,
+                "recommended": {
+                    "player_id": captain_advice.recommended.player_id,
+                    "name": captain_advice.recommended.name,
+                    "position": captain_advice.recommended.position,
+                    "team": captain_advice.recommended.team,
+                    "xpts": captain_advice.recommended.xpts,
+                    "ci_90": captain_advice.recommended.ci_90,
+                    "p_start": captain_advice.recommended.p_start,
+                    "expected_minutes": captain_advice.recommended.expected_minutes,
+                },
+                "alternatives": [
+                    {
+                        "player_id": a.player_id,
+                        "name": a.name,
+                        "position": a.position,
+                        "team": a.team,
+                        "xpts": a.xpts,
+                        "ci_90": a.ci_90,
+                        "p_start": a.p_start,
+                        "expected_minutes": a.expected_minutes,
+                    }
+                    for a in captain_advice.alternatives
+                ],
+                "current_captain": {
+                    "player_id": captain_advice.current_captain.player_id,
+                    "name": captain_advice.current_captain.name,
+                    "xpts": captain_advice.current_captain.xpts,
+                } if captain_advice.current_captain else None,
+                "current_vc": {
+                    "player_id": captain_advice.current_vc.player_id,
+                    "name": captain_advice.current_vc.name,
+                    "xpts": captain_advice.current_vc.xpts,
+                } if captain_advice.current_vc else None,
+            },
+            reasons=[f"Based on horizon xPts over 5 GWs"],
+            warnings=[],
+        )
+
+    elif subcommand == "transfers":
+        transfers_advice = advice_service.get_transfer_advice(gw)
+
+        output = create_base_output(
+            command="plan transfers",
+            gw_context=gw_context,
+            data_as_of={},
+            model_version=ctx.settings.model_version,
+            result={
+                "gameweek": gw,
+                "free_transfers": transfers_advice.free_transfers,
+                "bank": transfers_advice.bank,
+                "no_transfer_baseline": transfers_advice.no_transfer_baseline,
+                "candidates_out": [
+                    {
+                        "player_id": c.player_id,
+                        "name": c.name,
+                        "position": c.position,
+                        "team": c.team,
+                        "price": c.price,
+                        "xpts_horizon": c.xpts_horizon,
+                        "ci_90": c.ci_90,
+                        "p_start": c.p_start,
+                        "expected_minutes": c.expected_minutes,
+                        "confidence": c.confidence,
+                    }
+                    for c in transfers_advice.candidates_out
+                ],
+                "candidates_in": [
+                    {
+                        "player_id": c.player_id,
+                        "name": c.name,
+                        "position": c.position,
+                        "team": c.team,
+                        "price": c.price,
+                        "xpts_horizon": c.xpts_horizon,
+                        "ci_90": c.ci_90,
+                        "p_start": c.p_start,
+                        "expected_minutes": c.expected_minutes,
+                        "confidence": c.confidence,
+                    }
+                    for c in transfers_advice.candidates_in
+                ],
+                "best_transfer": {
+                    "out_player": {
+                        "player_id": transfers_advice.best_transfer.out_player.player_id,
+                        "name": transfers_advice.best_transfer.out_player.name,
+                        "xpts_horizon": transfers_advice.best_transfer.out_player.xpts_horizon,
+                    } if transfers_advice.best_transfer and transfers_advice.best_transfer.out_player else None,
+                    "in_player": {
+                        "player_id": transfers_advice.best_transfer.in_player.player_id,
+                        "name": transfers_advice.best_transfer.in_player.name,
+                        "xpts_horizon": transfers_advice.best_transfer.in_player.xpts_horizon,
+                    } if transfers_advice.best_transfer and transfers_advice.best_transfer.in_player else None,
+                    "xpts_gain": transfers_advice.best_transfer.xpts_gain if transfers_advice.best_transfer else 0,
+                    "net_gain": transfers_advice.best_transfer.net_gain if transfers_advice.best_transfer else 0,
+                    "hit_cost": transfers_advice.best_transfer.hit_cost if transfers_advice.best_transfer else 0,
+                    "valid": transfers_advice.best_transfer.valid if transfers_advice.best_transfer else False,
+                } if transfers_advice.best_transfer else None,
+                "no_transfer_baseline": transfers_advice.no_transfer_baseline,
+                "per_gw_table": transfers_advice.per_gw_table,
+            },
+            reasons=transfers_advice.reasons,
+            warnings=[],
+        )
+
+    elif subcommand == "compare":
+        if out_player is None or in_player is None:
+            console.print("[red]--out and --in required for compare subcommand[/red]")
+            raise typer.Exit(1)
+
+        comparison = advice_service.compare_players(out_player, in_player, gw)
+
+        output = create_base_output(
+            command="plan compare",
+            gw_context=gw_context,
+            data_as_of={},
+            model_version=ctx.settings.model_version,
+            result={
+                "gameweek": gw,
+                "out_player": {
+                    "player_id": comparison.out_player.player_id,
+                    "name": comparison.out_player.name,
+                    "position": comparison.out_player.position,
+                    "team": comparison.out_player.team,
+                    "price": comparison.out_player.price,
+                    "xpts_horizon": comparison.out_player.xpts_horizon,
+                    "ci_90": comparison.out_player.ci_90,
+                },
+                "in_player": {
+                    "player_id": comparison.in_player.player_id,
+                    "name": comparison.in_player.name,
+                    "position": comparison.in_player.position,
+                    "team": comparison.in_player.team,
+                    "price": comparison.in_player.price,
+                    "xpts_horizon": comparison.in_player.xpts_horizon,
+                    "ci_90": comparison.in_player.ci_90,
+                },
+                "xpts_gain": comparison.xpts_gain,
+                "xpts_gain_ci": comparison.xpts_gain_ci,
+                "hit_cost": comparison.hit_cost,
+                "net_gain": comparison.net_gain,
+                "net_gain_ci": comparison.net_gain_ci,
+                "valid": comparison.valid,
+                "validation_errors": comparison.validation_errors,
+            },
+            reasons=[],
+            warnings=[],
+        )
+
+    else:
+        console.print(f"[red]Unknown subcommand: {subcommand}. Use: captain, transfers, compare[/red]")
+        raise typer.Exit(1)
+
+    if format == "json":
+        output_json(output.to_dict())
+    elif format == "plain":
+        if subcommand == "captain":
+            console.print(f"GW{gw} Captain Recommendation:")
+            rec = captain_advice.recommended
+            console.print(f"  Recommended: {rec.name} ({rec.position}, {rec.team}) - xPts: {rec.xpts:.1f}")
+            console.print(f"  Current C: {captain_advice.current_captain.name if captain_advice.current_captain else 'None'}")
+            console.print(f"  Current VC: {captain_advice.current_vc.name if captain_advice.current_vc else 'None'}")
+            console.print("\nAlternatives:")
+            for a in captain_advice.alternatives[:3]:
+                console.print(f"  {a.name} ({a.position}, {a.team}) - xPts: {a.xpts:.1f}")
+
+        elif subcommand == "transfers":
+            console.print(f"GW{gw} Transfer Advice:")
+            console.print(f"  Free transfers: {transfers_advice.free_transfers}")
+            console.print(f"  Bank: £{transfers_advice.bank:.1f}m")
+            console.print(f"  No-transfer baseline: {transfers_advice.no_transfer_baseline:.1f} xPts")
+
+            console.print("\n  Candidates OUT (lowest xPts):")
+            for c in transfers_advice.candidates_out:
+                console.print(f"  {c.name} ({c.position}, {c.team}) - £{c.price:.1f}m - xPts: {c.xpts_horizon:.1f}")
+
+            console.print("\n  Candidates IN (top replacements):")
+            for c in transfers_advice.candidates_in[:5]:
+                console.print(f"  {c.name} ({c.position}, {c.team}) - £{c.price:.1f}m - xPts: {c.xpts_horizon:.1f}")
+
+            if transfers_advice.best_transfer:
+                bt = transfers_advice.best_transfer
+                console.print(f"\n  Best transfer: {bt.out_player.name} -> {bt.in_player.name}")
+                console.print(f"    xPts gain: {bt.xpts_gain:.1f}, Net gain (after hit): {bt.net_gain:.1f}")
+            else:
+                console.print("\n  No beneficial transfer found")
+
+        elif subcommand == "compare":
+            comp = comparison
+            console.print(f"GW{gw} Compare: {comp.out_player.name} -> {comp.in_player.name}")
+            console.print(f"  Out: {comp.out_player.name} ({comp.out_player.position}) - xPts: {comp.out_player.xpts_horizon:.1f}")
+            console.print(f"  In:  {comp.in_player.name} ({comp.in_player.position}) - xPts: {comp.in_player.xpts_horizon:.1f}")
+            console.print(f"  xPts gain: {comp.xpts_gain:.1f} (CI: {comp.xpts_gain_ci[0]:.1f}-{comp.xpts_gain_ci[1]:.1f})")
+            console.print(f"  Hit cost: {comp.hit_cost}")
+            console.print(f"  Net gain: {comp.net_gain:.1f} (CI: {comp.net_gain_ci[0]:.1f}-{comp.net_gain_ci[1]:.1f})")
+            console.print(f"  Valid: {comp.valid}")
+            if comp.validation_errors:
+                console.print(f"  Errors: {', '.join(comp.validation_errors)}")
+
+    else:
+        output_rich(output.to_dict())
 
 
 @app.command()

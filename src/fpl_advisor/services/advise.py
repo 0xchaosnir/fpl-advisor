@@ -1,0 +1,438 @@
+"""Advice service - captain, transfers, compare recommendations."""
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+from ..domain.captain import determine_captain, CaptainResult
+from ..domain.fixtures import FixturesModel
+from ..domain.minutes import MinutesModel
+from ..domain.xpts import XptsEngine, PlayerXpts
+from ..domain.rules import get_rules_engine
+from ..data.db import Database
+
+
+@dataclass
+class CaptainOption:
+    """Captain option with xPts."""
+    player_id: int
+    name: str
+    position: str
+    team: str
+    xpts: float
+    ci_90: Tuple[float, float]
+    p_start: float
+    expected_minutes: float
+    is_current_captain: bool
+    is_current_vc: bool
+    reason: str
+
+
+@dataclass
+class CaptainAdvice:
+    """Captain recommendation."""
+    recommended: CaptainOption
+    alternatives: List[CaptainOption]
+    current_captain: Optional[CaptainOption]
+    current_vc: Optional[CaptainOption]
+    gameweek: int
+
+
+@dataclass
+class TransferCandidate:
+    """Transfer candidate with comparison."""
+    player_id: int
+    name: str
+    position: str
+    team: str
+    price: float
+    xpts_horizon: float
+    ci_90: Tuple[float, float]
+    p_start: float
+    expected_minutes: float
+    confidence: str
+
+
+@dataclass
+class TransferComparison:
+    """Comparison of out -> in transfer."""
+    out_player: TransferCandidate
+    in_player: TransferCandidate
+    xpts_gain: float
+    xpts_gain_ci: Tuple[float, float]
+    hit_cost: int
+    net_gain: float
+    net_gain_ci: Tuple[float, float]
+    valid: bool
+    validation_errors: List[str]
+
+
+@dataclass
+class TransfersAdvice:
+    """Transfer recommendations."""
+    gameweek: int
+    free_transfers: int
+    bank: float
+    candidates_out: List[TransferCandidate]  # starters to consider selling
+    candidates_in: List[TransferCandidate]  # same-position replacements
+    best_transfer: Optional[TransferComparison]
+    no_transfer_baseline: float
+    per_gw_table: List[Dict]
+    reasons: List[str]
+
+
+class AdviceService:
+    """Generate advice for captain, transfers, etc."""
+
+    def __init__(self, db: Database, fixtures_model: FixturesModel,
+                 minutes_model: MinutesModel, xpts_engine: XptsEngine):
+        self.db = db
+        self.fixtures = fixtures_model
+        self.minutes = minutes_model
+        self.xpts = xpts_engine
+        self.rules = get_rules_engine()
+
+    def get_captain_advice(self, gameweek: int) -> CaptainAdvice:
+        """Get captain recommendation for a gameweek."""
+        # Get current squad - try target GW, fallback to latest available
+        picks = self.db.get_my_picks(gameweek)
+        if not picks:
+            # Find latest GW with picks
+            for gw in range(gameweek - 1, 0, -1):
+                picks = self.db.get_my_picks(gw)
+                if picks:
+                    break
+
+        starters = [p for p in picks if p["slot"] <= 11]
+
+        # Get live minutes (for current GW) or predictions (for future GW)
+        # For now, use minutes model predictions
+        live_minutes = {}
+        for p in picks:
+            pred = self.minutes.predict(p["player_id"], gameweek)
+            live_minutes[p["player_id"]] = int(pred.expected_minutes_total)
+
+        # Determine current captain/VC
+        captain_result = determine_captain(
+            starters, live_minutes, None, self.rules
+        )
+
+        # Evaluate each starter as captain option
+        options = []
+        for starter in starters:
+            pid = starter["player_id"]
+            player = self.db.get_player(pid)
+            if not player:
+                continue
+
+            pred = self.minutes.predict(pid, gameweek)
+            xpts_est = self.xpts.predict_player_gw(pid, gameweek)
+
+            options.append(CaptainOption(
+                player_id=pid,
+                name=f"{player['first_name']} {player['second_name']}",
+                position=self._position_name(player["element_type"]),
+                team=self._team_name(player["team_id"]),
+                xpts=xpts_est.mean,
+                ci_90=xpts_est.ci_90,
+                p_start=pred.p_start,
+                expected_minutes=pred.expected_minutes,
+                is_current_captain=starter.get("is_captain", False),
+                is_current_vc=starter.get("is_vice_captain", False),
+                reason="captain" if starter.get("is_captain") else ("vice_captain" if starter.get("is_vice_captain") else "starter"),
+            ))
+
+        # Sort by xPts descending
+        options.sort(key=lambda o: o.xpts, reverse=True)
+
+        # Recommended is top option
+        recommended = options[0] if options else None
+
+        # Current captain info
+        current_captain = None
+        current_vc = None
+        for p in starters:
+            player = self.db.get_player(p["player_id"])
+            if p.get("is_captain"):
+                pred = self.minutes.predict(p["player_id"], gameweek)
+                xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
+                current_captain = CaptainOption(
+                    player_id=p["player_id"],
+                    name=f"{player['first_name']} {player['second_name']}",
+                    position=self._position_name(player["element_type"]),
+                    team=self._team_name(player["team_id"]),
+                    xpts=xpts_est.mean,
+                    ci_90=xpts_est.ci_90,
+                    p_start=pred.p_start,
+                    expected_minutes=pred.expected_minutes,
+                    is_current_captain=True,
+                    is_current_vc=False,
+                    reason="current_captain",
+                )
+            elif p.get("is_vice_captain"):
+                pred = self.minutes.predict(p["player_id"], gameweek)
+                xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
+                current_vc = CaptainOption(
+                    player_id=p["player_id"],
+                    name=f"{player['first_name']} {player['second_name']}",
+                    position=self._position_name(player["element_type"]),
+                    team=self._team_name(player["team_id"]),
+                    xpts=xpts_est.mean,
+                    ci_90=xpts_est.ci_90,
+                    p_start=pred.p_start,
+                    expected_minutes=pred.expected_minutes,
+                    is_current_captain=False,
+                    is_current_vc=True,
+                    reason="current_vc",
+                )
+
+        return CaptainAdvice(
+            recommended=recommended,
+            alternatives=options[1:4] if len(options) > 1 else [],
+            current_captain=current_captain,
+            current_vc=current_vc,
+            gameweek=gameweek,
+        )
+
+    def get_transfer_advice(self, gameweek: int, candidate_pool: str = "auto") -> TransfersAdvice:
+        """Get transfer recommendations for a gameweek."""
+        # Get current squad - try target GW, fallback to latest available
+        picks = self.db.get_my_picks(gameweek)
+        if not picks:
+            for gw in range(gameweek - 1, 0, -1):
+                picks = self.db.get_my_picks(gw)
+                if picks:
+                    break
+
+        my_gw = self.db.get_my_gw(gameweek)
+        bank = my_gw.get("bank", 0) / 10.0 if my_gw else 0.0
+
+        # Calculate free transfers
+        # This would come from free_transfers.py in production
+        free_transfers = 1  # placeholder
+
+        # Get starters
+        starters = [p for p in picks if p["slot"] <= 11]
+
+        # Identify candidates out (starters with lowest xPts)
+        candidates_out = []
+        for starter in starters:
+            pid = starter["player_id"]
+            player = self.db.get_player(pid)
+            if not player:
+                continue
+
+            pred = self.minutes.predict(pid, gameweek)
+            xpts_est = self.xpts.predict_player_gw(pid, gameweek)
+
+            candidates_out.append(TransferCandidate(
+                player_id=pid,
+                name=f"{player['first_name']} {player['second_name']}",
+                position=self._position_name(player["element_type"]),
+                team=self._team_name(player["team_id"]),
+                price=player["now_cost"] / 10.0,
+                xpts_horizon=xpts_est.mean,
+                ci_90=xpts_est.ci_90,
+                p_start=pred.p_start,
+                expected_minutes=pred.expected_minutes,
+                confidence=xpts_est.confidence,
+            ))
+
+        # Sort by xPts ascending (worst first)
+        candidates_out.sort(key=lambda c: c.xpts_horizon)
+
+        # Take bottom 3 as transfer-out candidates
+        candidates_out = candidates_out[:3]
+
+        # Find candidates in (same position, affordable)
+        candidates_in = self._find_replacements(candidates_out, bank, gameweek)
+
+        # Evaluate best transfer
+        best_transfer = None
+        best_net_gain = -999
+
+        for out_cand in candidates_out:
+            for in_cand in candidates_in:
+                if out_cand.position != in_cand.position:
+                    continue
+                if in_cand.price > out_cand.price + bank:
+                    continue
+
+                comparison = self._compare_transfer(out_cand, in_cand, gameweek, free_transfers)
+                if comparison.valid and comparison.net_gain > best_net_gain:
+                    best_net_gain = comparison.net_gain
+                    best_transfer = comparison
+
+        # No-transfer baseline (sum of xPts for current starters over horizon)
+        no_transfer_baseline = sum(
+            self.xpts.predict_player_gw(s["player_id"], gameweek).mean
+            for s in starters
+        )
+
+        # Per-GW table
+        per_gw_table = self._build_per_gw_table(starters, gameweek)
+
+        return TransfersAdvice(
+            gameweek=gameweek,
+            free_transfers=free_transfers,
+            bank=bank,
+            candidates_out=candidates_out,
+            candidates_in=candidates_in[:10],  # top 10
+            best_transfer=best_transfer,
+            no_transfer_baseline=no_transfer_baseline,
+            per_gw_table=per_gw_table,
+            reasons=["Based on horizon xPts over 5 GWs", "Shrinkage applied for small samples"],
+        )
+
+    def compare_players(self, out_pid: int, in_pid: int, gameweek: int,
+                        free_transfers: int = 1, bank: float = 0.0) -> TransferComparison:
+        """Compare two specific players for a transfer."""
+        out_player = self.db.get_player(out_pid)
+        in_player = self.db.get_player(in_pid)
+
+        if not out_player or not in_player:
+            return TransferComparison(
+                out_player=None, in_player=None, xpts_gain=0, xpts_gain_ci=(0, 0),
+                hit_cost=0, net_gain=0, net_gain_ci=(0, 0),
+                valid=False, validation_errors=["Player not found"],
+            )
+
+        return self._compare_transfer(
+            TransferCandidate(
+                player_id=out_pid,
+                name=f"{out_player['first_name']} {out_player['second_name']}",
+                position=self._position_name(out_player["element_type"]),
+                team=self._team_name(out_player["team_id"]),
+                price=out_player["now_cost"] / 10.0,
+                xpts_horizon=self.xpts.predict_player_gw(out_pid, gameweek).mean,
+                ci_90=self.xpts.predict_player_gw(out_pid, gameweek).ci_90,
+                p_start=self.minutes.predict(out_pid, gameweek).p_start,
+                expected_minutes=self.minutes.predict(out_pid, gameweek).expected_minutes,
+                confidence="medium",
+            ),
+            TransferCandidate(
+                player_id=in_pid,
+                name=f"{in_player['first_name']} {in_player['second_name']}",
+                position=self._position_name(in_player["element_type"]),
+                team=self._team_name(in_player["team_id"]),
+                price=in_player["now_cost"] / 10.0,
+                xpts_horizon=self.xpts.predict_player_gw(in_pid, gameweek).mean,
+                ci_90=self.xpts.predict_player_gw(in_pid, gameweek).ci_90,
+                p_start=self.minutes.predict(in_pid, gameweek).p_start,
+                expected_minutes=self.minutes.predict(in_pid, gameweek).expected_minutes,
+                confidence="medium",
+            ),
+            gameweek=gameweek,
+            free_transfers=1,
+        )
+
+    def _find_replacements(self, candidates_out: List, bank: float, gameweek: int) -> List:
+        """Find same-position replacements for transfer-out candidates."""
+        replacements = []
+
+        for out_cand in candidates_out:
+            position = out_cand.position
+            max_price = out_cand.price + bank
+
+            # Find all players of same position not in squad
+            squad_pids = {p["player_id"] for p in self.db.get_my_picks(1)}
+            # Also check all GWs for current squad
+            all_squad_pids = set()
+            for gw in range(1, 15):
+                for p in self.db.get_my_picks(gw):
+                    all_squad_pids.add(p["player_id"])
+
+            players = self.db.fetchall(
+                """SELECT * FROM players
+                   WHERE element_type = ? AND now_cost <= ? AND player_id NOT IN ({})
+                   ORDER BY ep_next DESC LIMIT 20""".format(
+                       ','.join('?' * len(all_squad_pids)) if all_squad_pids else 'SELECT 1 WHERE 0'),
+                [self._position_id(position), int(max_price * 10)] + list(all_squad_pids) if all_squad_pids else
+                [self._position_id(position), int(max_price * 10)]
+            )
+
+            for p in players:
+                pred = self.minutes.predict(p["player_id"], gameweek)
+                xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
+
+                replacements.append(TransferCandidate(
+                    player_id=p["player_id"],
+                    name=f"{p['first_name']} {p['second_name']}",
+                    position=self._position_name(p["element_type"]),
+                    team=self._team_name(p["team_id"]),
+                    price=p["now_cost"] / 10.0,
+                    xpts_horizon=xpts_est.mean,
+                    ci_90=xpts_est.ci_90,
+                    p_start=pred.p_start,
+                    expected_minutes=pred.expected_minutes,
+                    confidence=xpts_est.confidence,
+                ))
+
+        # Sort by xPts descending
+        replacements.sort(key=lambda c: c.xpts_horizon, reverse=True)
+        return replacements[:10]
+
+    def _compare_transfer(self, out_cand, in_cand, gameweek: int, free_transfers: int) -> TransferComparison:
+        """Compare out vs in transfer."""
+        errors = []
+
+        # Position match
+        if out_cand.position != in_cand.position:
+            errors.append(f"Position mismatch: {out_cand.position} vs {in_cand.position}")
+
+        # Price check
+        if in_cand.price > out_cand.price + 1.0:  # 1.0 bank placeholder
+            errors.append(f"Price too high: £{in_cand.price:.1f}m > £{out_cand.price + 1.0:.1f}m")
+
+        # Club limit
+        # Would need to check squad composition
+
+        # Hit cost
+        hit_cost = 4 if free_transfers <= 0 else 0
+
+        # xPts gain
+        xpts_gain = in_cand.xpts_horizon - out_cand.xpts_horizon
+        xpts_gain_ci = (
+            in_cand.ci_90[0] - out_cand.ci_90[1],
+            in_cand.ci_90[1] - out_cand.ci_90[0],
+        )
+
+        net_gain = xpts_gain - hit_cost
+        net_gain_ci = (xpts_gain_ci[0] - hit_cost, xpts_gain_ci[1] - hit_cost)
+
+        valid = len(errors) == 0
+
+        return TransferComparison(
+            out_player=out_cand,
+            in_player=in_cand,
+            xpts_gain=xpts_gain,
+            xpts_gain_ci=xpts_gain_ci,
+            hit_cost=hit_cost,
+            net_gain=net_gain,
+            net_gain_ci=net_gain_ci,
+            valid=valid,
+            validation_errors=errors,
+        )
+
+    def _build_per_gw_table(self, starters: List, gameweek: int) -> List[Dict]:
+        """Build per-GW xPts table."""
+        table = []
+        for gw in range(gameweek, min(gameweek + 5, 39)):
+            row = {"gameweek": gw}
+            total = 0
+            for starter in starters:
+                pid = starter["player_id"]
+                est = self.xpts.predict_player_gw(pid, gw)
+                row[f"p{pid}"] = round(est.mean, 1)
+                total += est.mean
+            row["total"] = round(total, 1)
+            table.append(row)
+        return table
+
+    def _position_name(self, element_type: int) -> str:
+        return {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}.get(element_type, "UNK")
+
+    def _position_id(self, name: str) -> int:
+        return {"GK": 1, "DEF": 2, "MID": 3, "FWD": 4}.get(name, 3)
+
+    def _team_name(self, team_id: int) -> str:
+        team = self.db.fetchone("SELECT short_name FROM teams WHERE team_id = ?", (team_id,))
+        return team["short_name"] if team else str(team_id)

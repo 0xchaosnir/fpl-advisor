@@ -56,17 +56,22 @@ class ValidationRunner:
         # 2. Fixture invariants
         result.fixture_warnings = self.invariant_validator.validate_fixtures()
 
-        # 3. Squad validation
-        result.squad_warnings = self.invariant_validator.validate_squad(gameweek)
+        # 3. Squad validation (only if picks exist for this GW)
+        picks = self.db.get_my_picks(gameweek)
+        if picks:
+            result.squad_warnings = self.invariant_validator.validate_squad(gameweek)
 
-        # 4. Score reconciliation (for finished GWs)
-        if require_reconciliation:
-            try:
-                result.reconciliation = self.reconciler.reconcile_gameweek(gameweek)
-            except Exception as e:
-                logger.error("Reconciliation failed", gameweek=gameweek, error=str(e))
-                result.passed = False
-                raise
+            # 4. Score reconciliation (for finished GWs with picks)
+            if require_reconciliation:
+                try:
+                    result.reconciliation = self.reconciler.reconcile_gameweek(gameweek)
+                except Exception as e:
+                    logger.error("Reconciliation failed", gameweek=gameweek, error=str(e))
+                    result.passed = False
+                    raise
+        else:
+            # No picks for this GW - skip squad validation and reconciliation
+            result.squad_warnings = ["No picks found for GW {gameweek} - skipping squad validation".format(gameweek=gameweek)]
 
         result.passed = True
         return result
