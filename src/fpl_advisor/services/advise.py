@@ -1,4 +1,5 @@
 """Advice service - captain, transfers, compare, chips recommendations."""
+import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -8,15 +9,13 @@ from ..domain.minutes import MinutesModel
 from ..domain.xpts import XptsEngine, PlayerXpts, SeasonAvgXptsEngine, NaiveBaseline
 from ..domain.chips import ChipsService
 from ..domain.rules import get_rules_engine
-from ..data.db import Database
+from ..data.db import Database, EngineDecision, EngineDecisionRepo
 
+logger = logging.getLogger(__name__)
 
-# xPts model backtest results - if it doesn't beat this baseline, use SeasonAvgXptsEngine
-XPTS_BACKTEST_MAE = 2.185  # xPts model MAE
-SEASON_AVG_MAE = 1.893     # season_avg baseline MAE
-
-USE_FALLBACK = XPTS_BACKTEST_MAE >= SEASON_AVG_MAE  # True: xPts loses, use fallback
-BACKTEST_EVIDENCE = f"MAE: xPts {XPTS_BACKTEST_MAE:.3f} vs season_avg {SEASON_AVG_MAE:.3f}"
+# Historical values (no longer used for decisions)
+# XPTS_BACKTEST_MAE = 2.185, SEASON_AVG_MAE = 1.893
+# USE_FALLBACK = True (previously hardcoded, now runtime-driven)
 
 
 @dataclass
@@ -93,17 +92,55 @@ class AdviceService:
     """Generate advice for captain, transfers, etc."""
 
     def __init__(self, db: Database, fixtures_model: FixturesModel,
-                 minutes_model: MinutesModel, xpts_engine: XptsEngine):
+                 minutes_model: MinutesModel, xpts_engine: XptsEngine,
+                 entry_id: int = 2219909):
         self.db = db
         self.fixtures = fixtures_model
         self.minutes = minutes_model
-        self.xpts = xpts_engine
         self.rules = get_rules_engine()
+        self.entry_id = entry_id
 
-        # Use fallback if xPts loses to baseline
-        if USE_FALLBACK:
-            self.xpts = SeasonAvgXptsEngine(db, fixtures_model, minutes_model)
-        self.fallback_used = USE_FALLBACK
+        # Select engine from DB table, fallback to XptsEngine if empty
+        repo = EngineDecisionRepo(db)
+        decision = repo.get_best_engine()
+
+        if decision is None:
+            # Empty cache - use XptsEngine by default (not SeasonAvg)
+            # This is visible: user sees "no cache" and knows to run refresh_engine.py
+            logger.warning("engine_decision table empty - using XptsEngine (run refresh_engine.py)")
+            self.xpts = xpts_engine
+            self.engine_metadata = {
+                "engine": "xpts",
+                "mae": None,
+                "computed_at": None,
+                "cache_status": "empty - run refresh_engine.py"
+            }
+            self.fallback_used = False
+        else:
+            # Use the winner from backtest
+            if decision.engine_name == "season_avg":
+                from ..domain.xpts import SeasonAvgXptsEngine
+                self.xpts = SeasonAvgXptsEngine(db, fixtures_model, minutes_model)
+            else:
+                self.xpts = xpts_engine
+
+            self.engine_metadata = {
+                "engine": decision.engine_name,
+                "mae": decision.mae,
+                "computed_at": decision.computed_at,
+                "git_sha": decision.git_sha,
+                "cache_status": "populated"
+            }
+            self.fallback_used = decision.engine_name != "xpts"
+
+    def get_engine_info(self) -> str:
+        """Get a human-readable engine info string for output."""
+        info = self.engine_metadata
+        if "empty" in info.get("cache_status", ""):
+            return "engine: xpts (no cache — refresh_engine.py not run)"
+        else:
+            return (f"engine: {info['engine']} (mae={info['mae']:.3f}, "
+                    f"computed_at={info['computed_at']})")
 
     def get_captain_advice(self, gameweek: int) -> CaptainAdvice:
         """Get captain recommendation for a gameweek."""

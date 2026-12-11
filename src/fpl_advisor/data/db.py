@@ -191,6 +191,17 @@ CREATE TABLE IF NOT EXISTS snapshots (
     FOREIGN KEY (player_id) REFERENCES players(player_id)
 );
 
+-- Engine decision log (backtest-driven model selection)
+CREATE TABLE IF NOT EXISTS engine_decision (
+    engine_name TEXT PRIMARY KEY,
+    mae REAL NOT NULL,
+    rmse REAL,
+    spearman REAL,
+    n_gw_tested INTEGER NOT NULL,
+    computed_at TIMESTAMP NOT NULL,
+    git_sha TEXT
+);
+
 -- Decisions log
 CREATE TABLE IF NOT EXISTS decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -711,3 +722,60 @@ class Budget:
     squad_value: float
     total: float
     source_gw: int
+
+
+@dataclass(frozen=True)
+class EngineDecision:
+    """Result of engine backtest decision."""
+    engine_name: str
+    mae: float
+    rmse: float
+    spearman: float
+    n_gw_tested: int
+    computed_at: str
+    git_sha: Optional[str]
+
+
+class EngineDecisionRepo:
+    """Repository for engine decision data."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get_best_engine(self) -> Optional[EngineDecision]:
+        """Get the engine with lowest MAE."""
+        row = self.db.fetchone(
+            "SELECT * FROM engine_decision ORDER BY mae ASC LIMIT 1"
+        )
+        if row is None:
+            return None
+        return EngineDecision(
+            engine_name=row["engine_name"],
+            mae=row["mae"],
+            rmse=row["rmse"],
+            spearman=row["spearman"],
+            n_gw_tested=row["n_gw_tested"],
+            computed_at=row["computed_at"],
+            git_sha=row["git_sha"],
+        )
+
+    def upsert_engine(self, engine_name: str, mae: float, rmse: float,
+                      spearman: float, n_gw_tested: int, git_sha: Optional[str] = None) -> None:
+        """Insert or update engine decision."""
+        self.db.execute(
+            """INSERT INTO engine_decision
+               (engine_name, mae, rmse, spearman, n_gw_tested, computed_at, git_sha)
+               VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+               ON CONFLICT(engine_name) DO UPDATE SET
+                   mae=excluded.mae,
+                   rmse=excluded.rmse,
+                   spearman=excluded.spearman,
+                   n_gw_tested=excluded.n_gw_tested,
+                   computed_at=CURRENT_TIMESTAMP,
+                   git_sha=excluded.git_sha""",
+            (engine_name, mae, rmse, spearman, n_gw_tested, git_sha)
+        )
+
+    def clear_all(self) -> None:
+        """Remove all engine decisions (for idempotent refresh)."""
+        self.db.execute("DELETE FROM engine_decision")

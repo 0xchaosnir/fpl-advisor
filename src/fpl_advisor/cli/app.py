@@ -25,7 +25,7 @@ from fpl_advisor.domain.fixtures import FixturesModel
 from fpl_advisor.domain.minutes import MinutesModel
 from fpl_advisor.domain.xpts import XptsEngine
 from fpl_advisor.domain.chips import ChipsService
-from fpl_advisor.services.advise import AdviceService, BACKTEST_EVIDENCE, USE_FALLBACK
+from fpl_advisor.services.advise import AdviceService
 from fpl_advisor.cli.schemas import create_base_output, GwContext
 
 app = typer.Typer(
@@ -861,6 +861,8 @@ def plan(
     if format == "json":
         output_json(output.to_dict())
     elif format == "plain":
+        engine_line = advice_service.get_engine_info()
+        console.print(f"{engine_line}")
         if subcommand == "captain":
             console.print(f"GW{gw} Captain Recommendation:")
             rec = captain_advice.recommended
@@ -1013,7 +1015,8 @@ def plan(
 
     else:
         if advice_service.fallback_used:
-            console.print(f"[yellow]Note: Using season_avg × minutes × fixture_factor (xPts model loses backtest: {BACKTEST_EVIDENCE})[/yellow]")
+            engine_info = advice_service.get_engine_info()
+            console.print(f"[yellow]Note: {engine_info}[/yellow]")
         output_rich(output.to_dict())
 
 
