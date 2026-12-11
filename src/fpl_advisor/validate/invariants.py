@@ -5,6 +5,41 @@ from fpl_advisor.data.db import Database
 from fpl_advisor.errors import FixtureError, SquadError, ValidationError
 from fpl_advisor.logging import get_logger
 
+
+def assert_gw_complete(db: Database, gw: int) -> None:
+    """Refuse to plan on a gameweek whose fixtures are incomplete.
+
+    Requires exactly 20 distinct teams across home∪away, with every team
+    appearing exactly once (home XOR away, never twice on either side).
+    A normal GW has 10 home teams and 10 disjoint away teams; partial
+    imports and duplicate appearances fail.
+
+    Raises:
+        RuntimeError: with actual counts if the gameweek is incomplete.
+    """
+    rows = db.fetchall(
+        "SELECT home_team_id, away_team_id FROM fixtures WHERE gameweek = ?",
+        (gw,),
+    )
+    home_ids = [r["home_team_id"] for r in rows]
+    away_ids = [r["away_team_id"] for r in rows]
+    home_set = set(home_ids)
+    away_set = set(away_ids)
+    n_teams = len(home_set | away_set)
+    n_home = len(home_set)
+    n_away = len(away_set)
+    teams_twice = (
+        (len(away_ids) != len(away_set))
+        or (len(home_ids) != len(home_set))
+        or bool(home_set & away_set)
+    )
+
+    if n_teams != 20 or teams_twice:
+        raise RuntimeError(
+            f"GW{gw} fixtures incomplete: {n_teams} distinct teams, "
+            f"{n_home} home / {n_away} away. Refusing to plan on partial data."
+        )
+
 logger = get_logger(__name__)
 
 

@@ -18,6 +18,7 @@ from fpl_advisor.logging import configure_logging, get_logger
 from fpl_advisor.paths import Paths, get_paths, set_paths
 from fpl_advisor.services.context import ServiceContext, get_context, set_context, reset_context
 from fpl_advisor.services.health import HealthService
+from fpl_advisor.validate.invariants import assert_gw_complete
 from fpl_advisor.validate.runner import ValidationRunner
 from fpl_advisor.domain.review import ReviewEngine
 from fpl_advisor.domain.fixtures import FixturesModel
@@ -335,6 +336,13 @@ def squad(
         console.print("[red]No gameweek determined[/red]")
         raise typer.Exit(1)
 
+    # Refuse to plan on incomplete fixtures
+    try:
+        assert_gw_complete(ctx.db, gw)
+    except RuntimeError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+
     # Check staleness
     health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
     staleness = health_service.check_staleness()
@@ -427,6 +435,13 @@ def review(
 
     if gw is None:
         console.print("[red]No gameweek determined[/red]")
+        raise typer.Exit(1)
+
+    # Scoring is per-fixture: refuse on incomplete fixtures
+    try:
+        assert_gw_complete(ctx.db, gw)
+    except RuntimeError as e:
+        console.print(f"[red]{e}[/red]")
         raise typer.Exit(1)
 
     # Check staleness
@@ -570,6 +585,13 @@ def plan(
 
     if gw is None:
         console.print("[red]No gameweek determined[/red]")
+        raise typer.Exit(1)
+
+    # Refuse to plan on incomplete fixtures (captain/transfers/compare/chips)
+    try:
+        assert_gw_complete(ctx.db, gw)
+    except RuntimeError as e:
+        console.print(f"[red]{e}[/red]")
         raise typer.Exit(1)
 
     # Check staleness
