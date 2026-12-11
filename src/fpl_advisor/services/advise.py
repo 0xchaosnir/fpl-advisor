@@ -217,14 +217,8 @@ class AdviceService:
                 if picks:
                     break
 
-        # Get bank - try target GW, fallback to latest available
-        my_gw = self.db.get_my_gw(gameweek)
-        if not my_gw:
-            for gw in range(gameweek - 1, 0, -1):
-                my_gw = self.db.get_my_gw(gw)
-                if my_gw:
-                    break
-        bank = my_gw.get("bank", 0) / 10.0 if my_gw else 0.0
+        # Bank from the single budget source of truth (latest my_gw <= GW).
+        bank = self.db.current_budget(2219909, gameweek).bank
 
         # Calculate free transfers
         # This would come from free_transfers.py in production

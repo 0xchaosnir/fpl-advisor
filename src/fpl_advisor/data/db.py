@@ -1,6 +1,7 @@
 """SQLite database layer for FPL Advisor."""
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional
 
@@ -672,3 +673,41 @@ class Database:
         return self.fetchone(
             "SELECT MAX(ts) as ts FROM snapshots"
         )
+
+    def current_budget(self, entry_id: int, as_of_gw: int) -> "Budget":
+        """Budget from the latest ``my_gw`` row at or before ``as_of_gw``.
+
+        FPL ``entry_history.value`` is squad sell value **plus** bank, in
+        tenths. So ``total = value / 10`` directly -- do NOT add bank on top,
+        that double-counts. ``squad_value`` is derived as ``value - bank``.
+        """
+        row = self.fetchone(
+            "SELECT gameweek, bank, value FROM my_gw "
+            "WHERE gameweek <= ? AND bank IS NOT NULL AND value IS NOT NULL "
+            "ORDER BY gameweek DESC LIMIT 1",
+            (as_of_gw,),
+        )
+        if row is None:
+            raise ValueError(f"no my_gw row at or before GW{as_of_gw} for entry {entry_id}")
+        bank_tenths = int(row["bank"])
+        value_tenths = int(row["value"])
+        return Budget(
+            bank=bank_tenths / 10.0,
+            squad_value=(value_tenths - bank_tenths) / 10.0,
+            total=value_tenths / 10.0,
+            source_gw=int(row["gameweek"]),
+        )
+
+
+@dataclass(frozen=True)
+class Budget:
+    """Squad budget in £m, derived from one ``my_gw`` row.
+
+    ``total`` already includes ``bank`` (FPL ``value`` semantics). Money in
+    the DB is integer tenths (£4.5m = 45), so divide by 10 exactly once here.
+    """
+
+    bank: float
+    squad_value: float
+    total: float
+    source_gw: int

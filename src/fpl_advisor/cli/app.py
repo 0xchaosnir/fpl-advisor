@@ -382,6 +382,9 @@ def squad(
         season=ctx.rules.season,
     )
 
+    # Budget
+    budget = ctx.db.current_budget(2219909, gw)
+
     output = create_base_output(
         command="squad",
         gw_context=gw_context,
@@ -391,8 +394,8 @@ def squad(
             "gameweek": gw,
             "formation": "4-4-2",  # Would compute from positions
             "players": players,
-            "bank": my_gw["bank"] / 10 if my_gw else 0,
-            "value": my_gw["value"] / 10 if my_gw else 0,
+            "bank": budget.bank,
+            "value": budget.total,
         },
     )
 
