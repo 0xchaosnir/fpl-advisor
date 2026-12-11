@@ -190,16 +190,20 @@ class ChipsService:
             expires_gw: int
 
         # Get chip history
-        history = self.db.fetchall("SELECT * FROM my_gw WHERE chip IS NOT NULL")
-        chips_used = {}
+        history = self.db.fetchall("SELECT gameweek, chip FROM my_gw WHERE chip IS NOT NULL")
+        chips_used_by_half = {1: {}, 2: {}}
         for h in history:
-            if h.get("chip"):
-                chips_used[h["chip"]] = h["gameweek"]
+            chip = h.get("chip")
+            gw = h.get("gameweek")
+            if chip and gw:
+                half = 1 if gw <= 19 else 2
+                chips_used_by_half[half][chip] = gw
 
         # Chip sets: Set 1 (GW1-19), Set 2 (GW20-38)
+        # Note: DB stores chip names as 'wildcard', 'freehit', 'bboost', '3xc'
         chip_sets = [
-            {"half": 1, "start": 1, "end": 19, "chips": ["wildcard", "freehit", "benchboost", "3xc"]},
-            {"half": 2, "start": 20, "end": 38, "chips": ["wildcard", "freehit", "benchboost", "3xc"]},
+            {"half": 1, "start": 1, "end": 19, "chips": ["wildcard", "freehit", "bboost", "3xc"]},
+            {"half": 2, "start": 20, "end": 38, "chips": ["wildcard", "freehit", "bboost", "3xc"]},
         ]
 
         results = []
@@ -216,7 +220,7 @@ class ChipsService:
                 continue
 
             for chip_name in cs["chips"]:
-                used_gw = chips_used.get(chip_name)
+                used_gw = chips_used_by_half[half].get(chip_name)
                 available = used_gw is None
 
                 # Chip not used yet - check if it's in current half
@@ -227,11 +231,11 @@ class ChipsService:
                 else:
                     gws_remaining = 0
 
-                # Map chip names
+                # Map chip names (DB uses 'bboost' not 'benchboost')
                 display_name = {
                     "wildcard": "Wildcard",
                     "freehit": "Free Hit",
-                    "benchboost": "Bench Boost",
+                    "bboost": "Bench Boost",
                     "3xc": "Triple Captain",
                 }.get(chip_name, chip_name)
 

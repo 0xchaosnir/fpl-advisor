@@ -24,7 +24,7 @@ from fpl_advisor.domain.fixtures import FixturesModel
 from fpl_advisor.domain.minutes import MinutesModel
 from fpl_advisor.domain.xpts import XptsEngine
 from fpl_advisor.domain.chips import ChipsService
-from fpl_advisor.services.advise import AdviceService
+from fpl_advisor.services.advise import AdviceService, BACKTEST_EVIDENCE, USE_FALLBACK
 from fpl_advisor.cli.schemas import create_base_output, GwContext
 
 app = typer.Typer(
@@ -129,6 +129,84 @@ schema_version: "1.0.0"
     settings_file.parent.mkdir(parents=True, exist_ok=True)
     settings_file.write_text(settings_content)
     console.print(f"[green]Created {settings_file}[/green]")
+
+
+@app.command()
+def refresh(
+    force: bool = typer.Option(False, "--force", "-f", help="Force refresh even if data is fresh"),
+):
+    """Refresh all data: fetch latest, normalize, and write snapshots."""
+    ctx = get_context()
+
+    async def _refresh():
+        # 1. Fetch latest data
+        console.print("Fetching latest data...")
+        async with ctx.fetcher as fetcher:
+            console.print("  Fetching bootstrap-static...")
+            bootstrap = await fetcher.fetch_bootstrap()
+
+            console.print("  Fetching fixtures...")
+            fixtures = await fetcher.fetch_fixtures()
+
+            console.print(f"  Fetching entry/{ctx.settings.team_id}...")
+            entry = await fetcher.fetch_entry(ctx.settings.team_id)
+
+            console.print("  Fetching entry history...")
+            entry_history = await fetcher.fetch_entry_history(ctx.settings.team_id)
+
+            console.print("  Fetching entry transfers...")
+            entry_transfers = await fetcher.fetch_entry_transfers(ctx.settings.team_id)
+
+            # Normalize core data
+            normalizer = Normalizer(ctx.db)
+            normalizer.normalize_bootstrap(bootstrap)
+            normalizer.normalize_fixtures(fixtures)
+            normalizer.normalize_entry_history(entry_history)
+            normalizer.normalize_transfers(entry_transfers, ctx.settings.team_id)
+
+            # Fetch picks and live for all finished gameweeks
+            finished_gws = ctx.db.get_finished_gameweeks()
+            console.print(f"  Found {len(finished_gws)} gameweeks with data: {finished_gws}")
+
+            for gw in finished_gws:
+                console.print(f"  Fetching GW{gw} picks and live...")
+                picks = await fetcher.fetch_picks(ctx.settings.team_id, gw)
+                live = await fetcher.fetch_live(gw)
+
+                normalizer.normalize_picks(picks, gw)
+                normalizer.normalize_live(live, gw)
+
+            # Fetch element-summary for all players in picks
+            all_player_ids = set()
+            for gw in finished_gws:
+                picks_data = ctx.db.get_my_picks(gw)
+                for pick in picks_data:
+                    all_player_ids.add(pick["player_id"])
+
+            console.print(f"  Fetching element-summary for {len(all_player_ids)} players...")
+            for i, player_id in enumerate(sorted(all_player_ids), 1):
+                console.print(f"  [{i}/{len(all_player_ids)}] Player {player_id}...", end=" ")
+                try:
+                    summary = await fetcher.fetch_element_summary(player_id)
+                    normalizer.normalize_element_summary(summary)
+                    console.print("[green]OK[/green]")
+                except Exception as e:
+                    console.print(f"[red]FAILED: {e}[/red]")
+
+        import asyncio
+        await asyncio.run(_refresh())
+
+        # 2. Write snapshots
+        console.print("Writing snapshots...")
+        # TODO: implement snapshot writing
+        console.print("[yellow]Snapshot writing not yet implemented[/yellow]")
+
+        # Print last update timestamp
+        from datetime import datetime
+        console.print(f"[green]Refresh complete at {datetime.now().isoformat()}[/green]")
+
+    import asyncio
+    asyncio.run(_refresh())
 
 
 @app.command()
@@ -242,6 +320,7 @@ def health(
 def squad(
     gw: Optional[int] = typer.Option(None, "--gw", "-g", help="Gameweek (default: current)"),
     format: str = typer.Option("rich", "--format", "-f", help="Output format (rich/json/plain)"),
+    allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
 ):
     """Show squad for a gameweek."""
     ctx = get_context()
@@ -256,9 +335,18 @@ def squad(
         console.print("[red]No gameweek determined[/red]")
         raise typer.Exit(1)
 
+    # Check staleness
+    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+    staleness = health_service.check_staleness()
+    if staleness["gate_status"] == "blocked" and not allow_stale:
+        console.print(f"[red]{staleness['gate_message']}[/red]")
+        raise typer.Exit(1)
+    elif staleness["gate_status"] == "warning":
+        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
+
     # Validate
     try:
-        result = ctx.validator.run_for_gameweek(gw, allow_stale=True, require_reconciliation=False)
+        result = ctx.validator.run_for_gameweek(gw, allow_stale=allow_stale, require_reconciliation=False)
     except Exception as e:
         console.print(f"[red]Validation failed: {e}[/red]")
         raise typer.Exit(1)
@@ -337,6 +425,15 @@ def review(
     if gw is None:
         console.print("[red]No gameweek determined[/red]")
         raise typer.Exit(1)
+
+    # Check staleness
+    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+    staleness = health_service.check_staleness()
+    if staleness["gate_status"] == "blocked" and not allow_stale:
+        console.print(f"[red]{staleness['gate_message']}[/red]")
+        raise typer.Exit(1)
+    elif staleness["gate_status"] == "warning":
+        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
 
     # Validate
     try:
@@ -472,6 +569,15 @@ def plan(
         console.print("[red]No gameweek determined[/red]")
         raise typer.Exit(1)
 
+    # Check staleness
+    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+    staleness = health_service.check_staleness()
+    if staleness["gate_status"] == "blocked" and not allow_stale:
+        console.print(f"[red]{staleness['gate_message']}[/red]")
+        raise typer.Exit(1)
+    elif staleness["gate_status"] == "warning":
+        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
+
     # Validate
     try:
         result = ctx.validator.run_for_gameweek(gw, allow_stale=allow_stale, require_reconciliation=False)
@@ -563,7 +669,8 @@ def plan(
                         "position": c.position,
                         "team": c.team,
                         "price": c.price,
-                        "xpts_horizon": c.xpts_horizon,
+                        "xpts_next_gw": c.xpts_next_gw,
+                        "xpts_5gw": c.xpts_5gw,
                         "ci_90": c.ci_90,
                         "p_start": c.p_start,
                         "expected_minutes": c.expected_minutes,
@@ -578,7 +685,8 @@ def plan(
                         "position": c.position,
                         "team": c.team,
                         "price": c.price,
-                        "xpts_horizon": c.xpts_horizon,
+                        "xpts_next_gw": c.xpts_next_gw,
+                        "xpts_5gw": c.xpts_5gw,
                         "ci_90": c.ci_90,
                         "p_start": c.p_start,
                         "expected_minutes": c.expected_minutes,
@@ -590,12 +698,14 @@ def plan(
                     "out_player": {
                         "player_id": transfers_advice.best_transfer.out_player.player_id,
                         "name": transfers_advice.best_transfer.out_player.name,
-                        "xpts_horizon": transfers_advice.best_transfer.out_player.xpts_horizon,
+                        "xpts_next_gw": transfers_advice.best_transfer.out_player.xpts_next_gw,
+                        "xpts_5gw": transfers_advice.best_transfer.out_player.xpts_5gw,
                     } if transfers_advice.best_transfer and transfers_advice.best_transfer.out_player else None,
                     "in_player": {
                         "player_id": transfers_advice.best_transfer.in_player.player_id,
                         "name": transfers_advice.best_transfer.in_player.name,
-                        "xpts_horizon": transfers_advice.best_transfer.in_player.xpts_horizon,
+                        "xpts_next_gw": transfers_advice.best_transfer.in_player.xpts_next_gw,
+                        "xpts_5gw": transfers_advice.best_transfer.in_player.xpts_5gw,
                     } if transfers_advice.best_transfer and transfers_advice.best_transfer.in_player else None,
                     "xpts_gain": transfers_advice.best_transfer.xpts_gain if transfers_advice.best_transfer else 0,
                     "net_gain": transfers_advice.best_transfer.net_gain if transfers_advice.best_transfer else 0,
@@ -742,13 +852,13 @@ def plan(
             console.print(f"  Bank: £{transfers_advice.bank:.1f}m")
             console.print(f"  No-transfer baseline: {transfers_advice.no_transfer_baseline:.1f} xPts")
 
-            console.print("\n  Candidates OUT (lowest xPts):")
+            console.print("\n  Candidates OUT (lowest 5-GW xPts):")
             for c in transfers_advice.candidates_out:
-                console.print(f"  {c.name} ({c.position}, {c.team}) - £{c.price:.1f}m - xPts: {c.xpts_horizon:.1f}")
+                console.print(f"  {c.name} ({c.position}, {c.team}) - £{c.price:.1f}m - GW15: {c.xpts_next_gw:.1f}, 5-GW: {c.xpts_5gw:.1f}")
 
             console.print("\n  Candidates IN (top replacements):")
             for c in transfers_advice.candidates_in[:5]:
-                console.print(f"  {c.name} ({c.position}, {c.team}) - £{c.price:.1f}m - xPts: {c.xpts_horizon:.1f}")
+                console.print(f"  {c.name} ({c.position}, {c.team}) - £{c.price:.1f}m - GW15: {c.xpts_next_gw:.1f}, 5-GW: {c.xpts_5gw:.1f}")
 
             if transfers_advice.best_transfer:
                 bt = transfers_advice.best_transfer
@@ -877,6 +987,8 @@ def plan(
                         console.print(f"  ⚠ {w}")
 
     else:
+        if advice_service.fallback_used:
+            console.print(f"[yellow]Note: Using season_avg × minutes × fixture_factor (xPts model loses backtest: {BACKTEST_EVIDENCE})[/yellow]")
         output_rich(output.to_dict())
 
 
@@ -884,16 +996,50 @@ def plan(
 def journal(
     gw: Optional[int] = typer.Option(None, "--gw", "-g", help="Gameweek"),
     format: str = typer.Option("rich", "--format", "-f", help="Output format"),
+    allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
 ):
     """Show decision journal (Phase 10)."""
+    ctx = get_context()
+
+    # Determine GW
+    if gw is None:
+        health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+        health_result = health_service.check()
+        gw = health_result.gw_context["review_gw"] or health_result.gw_context["live_gw"]
+
+    if gw is None:
+        console.print("[red]No gameweek determined[/red]")
+        raise typer.Exit(1)
+
+    # Check staleness
+    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+    staleness = health_service.check_staleness()
+    if staleness["gate_status"] == "blocked" and not allow_stale:
+        console.print(f"[red]{staleness['gate_message']}[/red]")
+        raise typer.Exit(1)
+    elif staleness["gate_status"] == "warning":
+        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
+
     console.print("[yellow]Not implemented yet - Phase 10[/yellow]")
 
 
 @app.command()
 def archive(
     force: bool = typer.Option(False, "--force", help="Overwrite existing archive"),
+    allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
 ):
     """Archive season (Phase 10)."""
+    ctx = get_context()
+
+    # Check staleness
+    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+    staleness = health_service.check_staleness()
+    if staleness["gate_status"] == "blocked" and not allow_stale:
+        console.print(f"[red]{staleness['gate_message']}[/red]")
+        raise typer.Exit(1)
+    elif staleness["gate_status"] == "warning":
+        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
+
     console.print("[yellow]Not implemented yet - Phase 10[/yellow]")
 
 

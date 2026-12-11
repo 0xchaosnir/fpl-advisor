@@ -1,5 +1,6 @@
 """Normalize API data to database schema."""
-from datetime import datetime
+import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fpl_advisor.paths import get_paths
@@ -39,8 +40,11 @@ class Normalizer:
 
     def normalize_fixtures(self, fixtures: List[Fixture]) -> None:
         """Normalize fixtures."""
+        import datetime
         for fixture in fixtures:
-            self.db.upsert_fixture(fixture.model_dump())
+            fixture_data = fixture.model_dump()
+            fixture_data["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            self.db.upsert_fixture(fixture_data)
         logger.info("Normalized fixtures", count=len(fixtures))
 
     def normalize_live(self, live: LiveData, gameweek: int) -> None:
@@ -88,6 +92,8 @@ class Normalizer:
                     elif stat.identifier == "expected_assists":
                         player_gw["xa"] = stat.value
 
+            import datetime
+            player_gw["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
             self.db.upsert_player_gw(player_gw)
 
         logger.info("Normalized live data", gameweek=gameweek, players=len(live.elements))
@@ -107,6 +113,7 @@ class Normalizer:
         # Store gameweek summary
         eh = picks.entry_history
         chip = picks.active_chip
+        import datetime
         self.db.upsert_my_gw({
             "gameweek": gameweek,
             "points": eh.points,
@@ -119,6 +126,7 @@ class Normalizer:
             "total_points": eh.total_points,
             "event_transfers": eh.event_transfers,
             "points_on_bench": eh.points_on_bench,
+            "fetched_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         })
 
         logger.info("Normalized picks", gameweek=gameweek, picks=len(picks.picks))
@@ -156,13 +164,107 @@ class Normalizer:
         logger.info("Normalized transfers", count=len(transfers))
 
     def normalize_element_summary(self, summary: ElementSummary) -> None:
-        """Normalize element summary (updates player with history)."""
-        # The player is already in bootstrap, but we can update with history
-        # For now, we just ensure the player exists
+        """Normalize element summary - populates player_gw from history array."""
+        # Update player data
         player_data = summary.model_dump(exclude={"history", "history_past"})
         self.db.upsert_player(player_data)
 
-        # Optionally store history in player_gw if we have fixture mapping
-        # This would require matching fixtures by opponent/round
+        # Populate player_gw from history array for past gameweeks
+        for entry in summary.history:
+            gw = entry.get("round")
+            if gw is None or gw > 14:  # Only past gameweeks
+                continue
 
-        logger.debug("Normalized element summary", player_id=summary.id)
+            player_gw = {
+                "player_id": summary.id,
+                "gameweek": gw,
+                "fixture_id": None,  # Would need additional mapping
+                "minutes": entry.get("minutes", 0),
+                "started": entry.get("starts", 0) > 0,
+                "points": entry.get("total_points", 0),
+                "goals": entry.get("goals_scored", 0) or 0,
+                "assists": entry.get("assists", 0) or 0,
+                "clean_sheets": entry.get("clean_sheets", 0) or 0,
+                "saves": entry.get("saves", 0) or 0,
+                "bonus": entry.get("bonus", 0) or 0,
+                "bps": entry.get("bps", 0) or 0,
+                "defensive_contribution": entry.get("defensive_contribution", 0) or 0,
+                "goals_conceded": entry.get("goals_conceded", 0) or 0,
+                "own_goals": entry.get("own_goals", 0) or 0,
+                "penalties_saved": entry.get("penalties_saved", 0) or 0,
+                "penalties_missed": entry.get("penalties_missed", 0) or 0,
+                "yellow_cards": entry.get("yellow_cards", 0) or 0,
+                "red_cards": entry.get("red_cards", 0) or 0,
+                "expected_goals": float(entry.get("expected_goals", 0) or 0),
+                "expected_assists": float(entry.get("expected_assists", 0) or 0),
+                "expected_goal_involvements": float(entry.get("expected_goal_involvements", 0) or 0),
+                "expected_goals_conceded": float(entry.get("expected_goals_conceded", 0) or 0),
+            }
+            import datetime
+            player_gw["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            self.db.upsert_player_gw(player_gw)
+
+        logger.debug("Normalized element summary", player_id=summary.id, history_entries=len(summary.history))
+
+    def normalize_element_summary_from_file(self, file_path: Path) -> None:
+        """Normalize element summary from raw JSON file.
+
+        This handles the case where the ElementSummary model doesn't have player_id
+        at the top level - we extract it from the directory name instead.
+        """
+        import json
+
+        with open(file_path) as f:
+            data = json.load(f)
+
+        if not isinstance(data, dict):
+            return
+
+        # Extract player_id from directory name (e.g., element_summary_109 -> 109)
+        dir_name = file_path.parent.name  # e.g., "element_summary_109"
+        try:
+            player_id = int(dir_name.replace("element_summary_", ""))
+        except ValueError:
+            return
+
+        # Update player data
+        player_data = {k: v for k, v in data.items() if k not in ("history", "history_past", "fixtures")}
+        player_data["player_id"] = player_id
+        self.db.upsert_player(player_data)
+
+        # Populate player_gw from history array
+        for entry in data.get("history", []):
+            gw = entry.get("round")
+            if gw is None or gw > 14:
+                continue
+
+            player_gw = {
+                "player_id": player_id,
+                "gameweek": gw,
+                "fixture_id": None,
+                "minutes": entry.get("minutes", 0),
+                "started": entry.get("starts", 0) > 0,
+                "points": entry.get("total_points", 0),
+                "goals": entry.get("goals_scored", 0) or 0,
+                "assists": entry.get("assists", 0) or 0,
+                "clean_sheets": entry.get("clean_sheets", 0) or 0,
+                "saves": entry.get("saves", 0) or 0,
+                "bonus": entry.get("bonus", 0) or 0,
+                "bps": entry.get("bps", 0) or 0,
+                "defensive_contribution": entry.get("defensive_contribution", 0) or 0,
+                "goals_conceded": entry.get("goals_conceded", 0) or 0,
+                "own_goals": entry.get("own_goals", 0) or 0,
+                "penalties_saved": entry.get("penalties_saved", 0) or 0,
+                "penalties_missed": entry.get("penalties_missed", 0) or 0,
+                "yellow_cards": entry.get("yellow_cards", 0) or 0,
+                "red_cards": entry.get("red_cards", 0) or 0,
+                "expected_goals": float(entry.get("expected_goals", 0) or 0),
+                "expected_assists": float(entry.get("expected_assists", 0) or 0),
+                "expected_goal_involvements": float(entry.get("expected_goal_involvements", 0) or 0),
+                "expected_goals_conceded": float(entry.get("expected_goals_conceded", 0) or 0),
+            }
+            import datetime
+            player_gw["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            self.db.upsert_player_gw(player_gw)
+
+        logger.debug("Normalized element summary from file", player_id=player_id, history_entries=len(data.get("history", [])))

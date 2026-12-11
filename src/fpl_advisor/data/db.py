@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS fixtures (
     provisional_start_time BOOLEAN,
     team_h_difficulty INTEGER,
     team_a_difficulty INTEGER,
+    fetched_at TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (home_team_id) REFERENCES teams(team_id),
     FOREIGN KEY (away_team_id) REFERENCES teams(team_id)
@@ -127,6 +128,7 @@ CREATE TABLE IF NOT EXISTS player_gw (
     expected_assists REAL,
     expected_goal_involvements REAL,
     expected_goals_conceded REAL,
+    fetched_at TIMESTAMP,
     PRIMARY KEY (player_id, gameweek),
     FOREIGN KEY (player_id) REFERENCES players(player_id),
     FOREIGN KEY (fixture_id) REFERENCES fixtures(fixture_id)
@@ -156,7 +158,8 @@ CREATE TABLE IF NOT EXISTS my_gw (
     overall_rank INTEGER,
     total_points INTEGER,
     event_transfers INTEGER,
-    points_on_bench INTEGER
+    points_on_bench INTEGER,
+    fetched_at TIMESTAMP
 );
 
 -- My transfers
@@ -418,12 +421,14 @@ class Database:
     # Fixtures
     def upsert_fixture(self, fixture: Dict[str, Any]) -> None:
         """Insert or update fixture."""
+        import datetime
         sql = """
         INSERT INTO fixtures (fixture_id, code, gameweek, kickoff_utc,
                               home_team_id, away_team_id, finished,
                               home_goals, away_goals, minutes,
-                              provisional_start_time, team_h_difficulty, team_a_difficulty)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              provisional_start_time, team_h_difficulty, team_a_difficulty,
+                              fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(fixture_id) DO UPDATE SET
             code=excluded.code,
             gameweek=excluded.gameweek,
@@ -437,20 +442,26 @@ class Database:
             provisional_start_time=excluded.provisional_start_time,
             team_h_difficulty=excluded.team_h_difficulty,
             team_a_difficulty=excluded.team_a_difficulty,
+            fetched_at=excluded.fetched_at,
             updated_at=CURRENT_TIMESTAMP
         """
+        import datetime
+        fixture_data = fixture.copy()
+        fixture_data["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.execute(sql, (
-            fixture["id"], fixture.get("code", 0), fixture["event"],
-            fixture["kickoff_time"], fixture["team_h"], fixture["team_a"],
-            fixture.get("finished", False), fixture.get("team_h_score"),
-            fixture.get("team_a_score"), fixture.get("minutes", 0),
-            fixture.get("provisional_start_time", False),
-            fixture.get("team_h_difficulty", 0), fixture.get("team_a_difficulty", 0),
+            fixture_data["id"], fixture_data.get("code", 0), fixture_data["event"],
+            fixture_data["kickoff_time"], fixture_data["team_h"], fixture_data["team_a"],
+            fixture_data.get("finished", False), fixture_data.get("team_h_score"),
+            fixture_data.get("team_a_score"), fixture_data.get("minutes", 0),
+            fixture_data.get("provisional_start_time", False),
+            fixture_data.get("team_h_difficulty", 0), fixture_data.get("team_a_difficulty", 0),
+            fixture_data["fetched_at"],
         ))
 
     # Player GW stats
     def upsert_player_gw(self, stats: Dict[str, Any]) -> None:
         """Insert or update player gameweek stats."""
+        import datetime
         sql = """
         INSERT INTO player_gw (player_id, gameweek, fixture_id, minutes, started,
                                points, goals, assists, clean_sheets, saves,
@@ -458,8 +469,9 @@ class Database:
                                goals_conceded, own_goals, penalties_saved,
                                penalties_missed, yellow_cards, red_cards,
                                expected_goals, expected_assists,
-                               expected_goal_involvements, expected_goals_conceded)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               expected_goal_involvements, expected_goals_conceded,
+                               fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(player_id, gameweek) DO UPDATE SET
             fixture_id=excluded.fixture_id,
             minutes=excluded.minutes,
@@ -483,19 +495,24 @@ class Database:
             expected_goals=excluded.expected_goals,
             expected_assists=excluded.expected_assists,
             expected_goal_involvements=excluded.expected_goal_involvements,
-            expected_goals_conceded=excluded.expected_goals_conceded
+            expected_goals_conceded=excluded.expected_goals_conceded,
+            fetched_at=excluded.fetched_at
         """
+        import datetime
+        stats_data = stats.copy()
+        stats_data["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.execute(sql, (
-            stats["player_id"], stats["gameweek"], stats.get("fixture_id"),
-            stats["minutes"], stats["started"], stats["points"],
-            stats["goals"], stats["assists"], stats["clean_sheets"],
-            stats["saves"], stats["bonus"], stats["bps"],
-            stats.get("xg"), stats.get("xa"), stats.get("defensive_contribution", 0),
-            stats.get("goals_conceded", 0), stats.get("own_goals", 0),
-            stats.get("penalties_saved", 0), stats.get("penalties_missed", 0),
-            stats.get("yellow_cards", 0), stats.get("red_cards", 0),
-            stats.get("expected_goals"), stats.get("expected_assists"),
-            stats.get("expected_goal_involvements"), stats.get("expected_goals_conceded"),
+            stats_data["player_id"], stats_data["gameweek"], stats_data.get("fixture_id"),
+            stats_data["minutes"], stats_data["started"], stats_data["points"],
+            stats_data["goals"], stats_data["assists"], stats_data["clean_sheets"],
+            stats_data["saves"], stats_data["bonus"], stats_data["bps"],
+            stats_data.get("xg"), stats_data.get("xa"), stats_data.get("defensive_contribution", 0),
+            stats_data.get("goals_conceded", 0), stats_data.get("own_goals", 0),
+            stats_data.get("penalties_saved", 0), stats_data.get("penalties_missed", 0),
+            stats_data.get("yellow_cards", 0), stats_data.get("red_cards", 0),
+            stats_data.get("expected_goals"), stats_data.get("expected_assists"),
+            stats_data.get("expected_goal_involvements"), stats_data.get("expected_goals_conceded"),
+            stats_data["fetched_at"],
         ))
 
     # My picks
@@ -519,11 +536,12 @@ class Database:
     # My GW
     def upsert_my_gw(self, gw: Dict[str, Any]) -> None:
         """Insert or update my gameweek summary."""
+        import datetime
         sql = """
         INSERT INTO my_gw (gameweek, points, transfers_cost, chip, bank,
                            value, rank, overall_rank, total_points,
-                           event_transfers, points_on_bench)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           event_transfers, points_on_bench, fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(gameweek) DO UPDATE SET
             points=excluded.points,
             transfers_cost=excluded.transfers_cost,
@@ -534,12 +552,17 @@ class Database:
             overall_rank=excluded.overall_rank,
             total_points=excluded.total_points,
             event_transfers=excluded.event_transfers,
-            points_on_bench=excluded.points_on_bench
+            points_on_bench=excluded.points_on_bench,
+            fetched_at=excluded.fetched_at
         """
+        import datetime
+        gw_data = gw.copy()
+        gw_data["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.execute(sql, (
-            gw["gameweek"], gw["points"], gw["transfers_cost"], gw.get("chip"),
-            gw["bank"], gw["value"], gw["rank"], gw.get("overall_rank"),
-            gw["total_points"], gw["event_transfers"], gw["points_on_bench"],
+            gw_data["gameweek"], gw_data["points"], gw_data["transfers_cost"], gw_data.get("chip"),
+            gw_data["bank"], gw_data["value"], gw_data["rank"], gw_data.get("overall_rank"),
+            gw_data["total_points"], gw_data["event_transfers"], gw_data["points_on_bench"],
+            gw_data["fetched_at"],
         ))
 
     # My transfers

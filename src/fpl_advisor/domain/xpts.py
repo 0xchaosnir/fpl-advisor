@@ -110,13 +110,13 @@ class XptsEngine:
                 if mins <= 0:
                     continue
                 factor = 90.0 / mins
-                rates["goals"].append(pl["goals"] * factor)
-                rates["assists"].append(pl["assists"] * factor)
+                rates["goals"].append(pl.get("expected_goals", pl.get("goals", 0)) * factor)
+                rates["assists"].append(pl.get("expected_assists", pl.get("assists", 0)) * factor)
                 rates["cs"].append(1.0 if pl["clean_sheets"] else 0.0)
                 rates["saves"].append(pl["saves"] * factor)
                 rates["bonus"].append(pl["bonus"] / 3.0)  # normalize
-                rates["yellow"].append(1.0 if pl["yellow_cards"] else 0.0)
-                rates["red"].append(1.0 if pl["red_cards"] else 0.0)
+                rates["yellow"].append(pl.get("yellow_cards", 0) * factor)
+                rates["red"].append(pl.get("red_cards", 0) * factor)
                 defcon_pts = 1.0 if pl.get("defensive_contribution", 0) >= 10 else 0.0
                 rates["defcon"].append(defcon_pts)
 
@@ -154,13 +154,15 @@ class XptsEngine:
             if mins <= 0:
                 continue
             factor = 90.0 / mins
-            rates["goals"] += s.get("goals", 0) * factor * w
-            rates["assists"] += s.get("assists", 0) * factor * w
+            rates["goals"] += s.get("expected_goals", s.get("goals", 0)) * factor * w
+            rates["assists"] += s.get("expected_assists", s.get("assists", 0)) * factor * w
             rates["cs"] += (1.0 if s.get("clean_sheets", 0) else 0.0) * w
             rates["saves"] += s.get("saves", 0) * factor * w
             rates["bonus"] += s.get("bonus", 0) / 3.0 * w
-            rates["yellow"] += (1.0 if s.get("yellow_cards", 0) else 0.0) * w
-            rates["red"] += (1.0 if s.get("red_cards", 0) else 0.0) * w
+            yellow_per_90 = s.get("yellow_cards", 0) * factor
+            rates["yellow"] += min(yellow_per_90, 1.0) * w
+            red_per_90 = s.get("red_cards", 0) * factor
+            rates["red"] += min(red_per_90, 1.0) * w
             defcon = 1.0 if s.get("defensive_contribution", 0) >= 10 else 0.0
             rates["defcon"] += defcon * w
             total_weighted_mins += mins * w
@@ -176,18 +178,21 @@ class XptsEngine:
 
         return rates
 
-    def _opponent_factor(self, team_id: int, opponent_id: int, is_home: bool) -> float:
-        """Opponent adjustment factor based on expected goals."""
-        ratings = self.fixtures.compute_team_ratings(38)
+    def _opponent_factor(self, team_id: int, opponent_id: int, is_home: bool, current_gw: int) -> float:
+        """Opponent adjustment factor based on expected goals.
+
+        Returns lambda_for / league_avg = attack_rating * defence_rating (not division!).
+        """
+        ratings = self.fixtures.compute_team_ratings(current_gw, self.lookback)
         team = ratings.get(team_id)
         opp = ratings.get(opponent_id)
         if not team or not opp:
             return 1.0
 
         if is_home:
-            rel_attack = team.attack_home / max(opp.defence_away, 0.1)
+            rel_attack = team.attack_home * opp.defence_away
         else:
-            rel_attack = team.attack_away / max(opp.defence_home, 0.1)
+            rel_attack = team.attack_away * opp.defence_home
 
         return float(np.clip(rel_attack, 0.5, 2.0))
 
@@ -228,7 +233,7 @@ class XptsEngine:
 
         # Get rates
         rates = self._compute_decayed_rates(player_id, gw)
-        opp_factor = self._opponent_factor(team_id, opp_id, is_home)
+        opp_factor = self._opponent_factor(team_id, opp_id, is_home, gw)
 
         # Simulate
         points = np.zeros(n_sim)
@@ -252,12 +257,17 @@ class XptsEngine:
         ast_pts = assists * self.rules.scoring.assist
 
         # Clean sheets
-        cs_prob = self.fixtures.clean_sheet_probability(team_id, opp_id, is_home)
+        cs_prob = self.fixtures.clean_sheet_probability(team_id, opp_id, is_home, gw, self.lookback)
         cs = np.random.binomial(1, cs_prob * p_start, n_sim)
         cs_pts = cs * self.rules.clean_sheet_points(etype)
 
-        # Goals conceded
-        xg_against = 1.5  # simplified
+        # Goals conceded - use actual expected goals against
+        home_xg, away_xg = self.fixtures.expected_goals(
+            team_id, opp_id, gw, self.lookback
+        ) if is_home else self.fixtures.expected_goals(
+            opp_id, team_id, gw, self.lookback
+        )
+        xg_against = away_xg if is_home else home_xg
         gc = np.random.poisson(xg_against, n_sim) * starts
         gc_pts = gc * self.rules.goals_conceded_penalty(etype, 2)  # per 2 goals
 
@@ -321,13 +331,16 @@ class XptsEngine:
 
         # Get rates
         rates = self._compute_decayed_rates(player_id, gw)
-        opp_factor = self._opponent_factor(team_id, opp_id, is_home)
+        opp_factor = self._opponent_factor(team_id, opp_id, is_home, gw)
 
         # Compute expected points components
         rules = self.rules
 
-        # Appearance
-        exp_app = p_start * (0.7 * rules.scoring.appearance_60_plus + 0.3 * rules.scoring.appearance_under_60)
+        # Appearance: if expected minutes >= 60, assume 60+ mins when starting
+        if exp_mins >= 60:
+            exp_app = p_start * rules.scoring.appearance_60_plus
+        else:
+            exp_app = p_start * rules.scoring.appearance_under_60
 
         # Goals
         goals_rate = rates.get("goals", 0) * opp_factor * (exp_mins / 90.0)
@@ -338,11 +351,16 @@ class XptsEngine:
         exp_ast = ast_rate * p_start * rules.scoring.assist
 
         # Clean sheets
-        cs_prob = self.fixtures.clean_sheet_probability(team_id, opp_id, is_home)
+        cs_prob = self.fixtures.clean_sheet_probability(team_id, opp_id, is_home, gw, self.lookback)
         exp_cs = cs_prob * p_start * rules.clean_sheet_points(etype)
 
-        # Goals conceded
-        xg_against = 1.5
+        # Goals conceded - use actual expected goals against
+        home_xg, away_xg = self.fixtures.expected_goals(
+            team_id, opp_id, gw, self.lookback
+        ) if is_home else self.fixtures.expected_goals(
+            opp_id, team_id, gw, self.lookback
+        )
+        xg_against = away_xg if is_home else home_xg
         exp_gc = (xg_against / 2) * p_start * rules.scoring.goals_conceded_gk_def if etype in (1, 2) else 0
 
         # Saves
@@ -441,6 +459,163 @@ class NaiveBaseline:
         return 0.0
 
 
-def get_xpts_engine(db: Database, fixtures_model, minutes_model) -> XptsEngine:
-    """Get xPts engine instance."""
+class SeasonAvgXptsEngine:
+    """
+    Fallback xPts engine using season average points × minutes model × fixture factor.
+
+    This is used when the component xPts model doesn't beat the naive baseline in backtest.
+    """
+
+    def __init__(self, db: Database, fixtures_model: FixturesModel, minutes_model: MinutesModel):
+        self.db = db
+        self.fixtures = fixtures_model
+        self.minutes = minutes_model
+        self.rules = get_rules_engine()
+
+    def predict_player_gw(self, player_id: int, gw: int) -> PointEstimate:
+        """Predict xPts using season_avg × minutes × fixture_factor."""
+        player = self.db.get_player(player_id)
+        if not player:
+            return PointEstimate(0, (0, 0), {}, "season_avg-fallback", "low")
+
+        etype = player["element_type"]
+        team_id = player["team_id"]
+
+        # Get fixture
+        fixtures = self.fixtures.db.get_fixtures_for_gameweek(gw)
+        fixture = None
+        is_home = True
+        for f in fixtures:
+            if f["home_team_id"] == team_id:
+                fixture = f
+                is_home = True
+                opp_id = f["away_team_id"]
+                break
+            elif f["away_team_id"] == team_id:
+                fixture = f
+                is_home = False
+                opp_id = f["home_team_id"]
+                break
+
+        if not fixture:
+            return PointEstimate(0, (0, 0), {}, "season_avg-fallback", "low")
+
+        # Get minutes prediction
+        mins_pred = self.minutes.predict(player_id, gw)
+        p_start = mins_pred.p_start
+        exp_mins = mins_pred.expected_minutes
+
+        # Get season average points (ppg)
+        ppg = player.get("points_per_game", 2.0)
+
+        # Get fixture-specific factors
+        ratings = self.fixtures.compute_team_ratings(gw, 6)
+        team = ratings.get(team_id)
+        opp = ratings.get(opp_id)
+
+        if is_home:
+            lambda_for = self.fixtures.LEAGUE_AVG_GOALS * team.attack_home * opp.defence_away
+            lambda_against = self.fixtures.LEAGUE_AVG_GOALS * opp.attack_away * team.defence_home
+        else:
+            lambda_for = self.fixtures.LEAGUE_AVG_GOALS * team.attack_away * opp.defence_home
+            lambda_against = self.fixtures.LEAGUE_AVG_GOALS * opp.attack_home * team.defence_away
+
+        cs_prob = float(np.exp(-lambda_against))
+
+        # Position-specific fixture factor
+        if etype in (1, 2):  # GK, DEF
+            # Defender: factor increases with clean sheet probability
+            # CS 0.10 -> 0.70, CS 0.50 -> 1.50
+            opp_factor = 0.7 + (cs_prob - 0.10) * 2.0
+            opp_factor = float(np.clip(opp_factor, 0.5, 2.0))
+        else:  # MID, FWD
+            # Attacker: factor increases with lambda_for
+            # lambda 0.75 -> 0.70, lambda 2.25 -> 1.50
+            rel_lambda = lambda_for / self.fixtures.LEAGUE_AVG_GOALS
+            opp_factor = 0.7 + (rel_lambda - 0.75) * (0.8 / 1.5)
+            opp_factor = float(np.clip(opp_factor, 0.5, 2.0))
+
+        # Expected points = ppg * (exp_mins / 90) * p_start * opp_factor
+        exp_points = ppg * (exp_mins / 90.0) * p_start * opp_factor
+
+        components = {
+            "season_avg_base": exp_points,
+            "fixture_factor": opp_factor,
+            "p_start": p_start,
+            "expected_minutes": exp_mins,
+            "lambda_for": lambda_for,
+            "lambda_against": lambda_against,
+            "cs_prob": cs_prob,
+        }
+
+        return PointEstimate(
+            mean=exp_points,
+            ci_90=(exp_points * 0.5, exp_points * 1.5),
+            components=components,
+            method_version="season_avg-fallback",
+            confidence=mins_pred.confidence,
+        )
+
+    def predict_horizon(self, player_id: int, start_gw: int) -> PlayerXpts:
+        """Predict xPts over horizon."""
+        estimates = []
+        total_mean = 0.0
+        total_sims = []
+
+        for gw in range(start_gw, min(start_gw + 5, 39)):
+            est = self.predict_player_gw(player_id, gw)
+            estimates.append(est)
+            total_mean += est.mean
+            # Simple simulation
+            import numpy as np
+            sims = np.random.normal(est.mean, est.mean * 0.3, 500)
+            total_sims.append(sims)
+
+        if total_sims:
+            combined = np.sum(total_sims, axis=0)
+            total_ci = (float(np.percentile(combined, 5)), float(np.percentile(combined, 95)))
+        else:
+            total_ci = (0, 0)
+
+        return PlayerXpts(
+            player_id=player_id,
+            gameweek=start_gw,
+            estimates=estimates,
+            total_mean=total_mean,
+            total_ci_90=total_ci,
+        )
+
+    def _opponent_factor(self, team_id: int, opponent_id: int, is_home: bool, current_gw: int) -> float:
+        """Opponent adjustment factor based on position-specific fixture difficulty.
+
+        For attackers: factor increases with lambda_for (expected goals scored)
+        For defenders/GK: factor increases with cs_prob (clean sheet probability)
+        """
+        ratings = self.fixtures.compute_team_ratings(current_gw, 6)
+        team = ratings.get(team_id)
+        opp = ratings.get(opponent_id)
+        if not team or not opp:
+            return 1.0
+
+        if is_home:
+            # lambda_for = league_avg * team.attack_home * opp.defence_away
+            lambda_for = self.fixtures.LEAGUE_AVG_GOALS * team.attack_home * opp.defence_away
+            # lambda_against = league_avg * opp.attack_away * team.defence_home
+            lambda_against = self.fixtures.LEAGUE_AVG_GOALS * opp.attack_away * team.defence_home
+        else:
+            lambda_for = self.fixtures.LEAGUE_AVG_GOALS * team.attack_away * opp.defence_home
+            lambda_against = self.fixtures.LEAGUE_AVG_GOALS * opp.attack_home * team.defence_away
+
+        cs_prob = float(np.exp(-lambda_against))
+
+        # Use the raw ratings to compute position-specific factors
+        # We'll determine position from the player when this is called
+        # For now return a balanced factor that will be adjusted by position in predict_player_gw
+        return float(np.clip(lambda_for / self.fixtures.LEAGUE_AVG_GOALS, 0.5, 2.0))
+
+
+def get_xpts_engine(db: Database, fixtures_model, minutes_model, use_fallback: bool = False) -> XptsEngine:
+    """Get xPts engine instance. If use_fallback, returns SeasonAvgXptsEngine."""
+    if use_fallback:
+        return SeasonAvgXptsEngine(db, fixtures_model, minutes_model)
     return XptsEngine(db, fixtures_model, minutes_model)

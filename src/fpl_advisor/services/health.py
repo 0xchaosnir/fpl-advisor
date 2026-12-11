@@ -191,3 +191,53 @@ class HealthService:
                 result[key] = None
 
         return result
+
+    def check_staleness(self) -> Dict[str, object]:
+        """Check data staleness and return gate status."""
+        from datetime import timedelta
+
+        data_as_of = self._get_data_as_of()
+        now = datetime.now(timezone.utc)
+
+        # Check player_gw freshness
+        freshness_warnings = []
+        for key, ts_str in {"bootstrap": "bootstrap", "fixtures": "fixtures"}.items():
+            ts_str = getattr(self, '_get_data_as_of')().get(key)
+            if ts_str:
+                ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                hours_old = (datetime.now(timezone.utc) - ts).total_seconds() / 3600
+                if hours_old > 96:
+                    result = {"status": "stale", "hours_old": hours_old, "message": f"{key} is {hours_old:.1f}h old (>96h)"}
+                elif hours_old > 48:
+                    result = {"status": "warning", "hours_old": hours_old, "message": f"{key} is {hours_old:.1f}h old (>48h)"}
+                else:
+                    result = {"status": "fresh", "hours_old": hours_old}
+            else:
+                result = {"status": "missing", "message": f"{key} not found"}
+
+        # Overall staleness
+        hours_old_list = []
+        for key, endpoint in [("bootstrap", "bootstrap"), ("fixtures", "fixtures")]:
+            ts_str = getattr(self, '_get_data_as_of')().get(key)
+            if ts_str:
+                ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                hours_old = (datetime.now(timezone.utc) - ts).total_seconds() / 3600
+                hours_old_list.append(hours_old)
+
+        max_hours_old = max(hours_old_list) if hours_old_list else 999
+
+        if max_hours_old > 96:
+            gate_status = "blocked"
+            gate_message = f"Data is {max_hours_old:.1f}h old (>96h). Run 'fpl refresh' or use --allow-stale"
+        elif max_hours_old > 48:
+            gate_status = "warning"
+            gate_message = f"Data is {max_hours_old:.1f}h old (>48h). Consider 'fpl refresh'"
+        else:
+            gate_status = "fresh"
+            gate_message = f"Data is {max_hours_old:.1f}h old"
+
+        return {
+            "gate_status": gate_status,
+            "gate_message": gate_message,
+            "max_hours_old": max_hours_old,
+        }

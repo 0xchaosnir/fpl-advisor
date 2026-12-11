@@ -5,10 +5,18 @@ from typing import Dict, List, Optional, Tuple
 from ..domain.captain import determine_captain, CaptainResult
 from ..domain.fixtures import FixturesModel
 from ..domain.minutes import MinutesModel
-from ..domain.xpts import XptsEngine, PlayerXpts
+from ..domain.xpts import XptsEngine, PlayerXpts, SeasonAvgXptsEngine, NaiveBaseline
 from ..domain.chips import ChipsService
 from ..domain.rules import get_rules_engine
 from ..data.db import Database
+
+
+# xPts model backtest results - if it doesn't beat this baseline, use SeasonAvgXptsEngine
+XPTS_BACKTEST_MAE = 2.185  # xPts model MAE
+SEASON_AVG_MAE = 1.893     # season_avg baseline MAE
+
+USE_FALLBACK = XPTS_BACKTEST_MAE >= SEASON_AVG_MAE  # True: xPts loses, use fallback
+BACKTEST_EVIDENCE = f"MAE: xPts {XPTS_BACKTEST_MAE:.3f} vs season_avg {SEASON_AVG_MAE:.3f}"
 
 
 @dataclass
@@ -45,7 +53,8 @@ class TransferCandidate:
     position: str
     team: str
     price: float
-    xpts_horizon: float
+    xpts_next_gw: float
+    xpts_5gw: float
     ci_90: Tuple[float, float]
     p_start: float
     expected_minutes: float
@@ -90,6 +99,11 @@ class AdviceService:
         self.minutes = minutes_model
         self.xpts = xpts_engine
         self.rules = get_rules_engine()
+
+        # Use fallback if xPts loses to baseline
+        if USE_FALLBACK:
+            self.xpts = SeasonAvgXptsEngine(db, fixtures_model, minutes_model)
+        self.fallback_used = USE_FALLBACK
 
     def get_captain_advice(self, gameweek: int) -> CaptainAdvice:
         """Get captain recommendation for a gameweek."""
@@ -203,7 +217,13 @@ class AdviceService:
                 if picks:
                     break
 
+        # Get bank - try target GW, fallback to latest available
         my_gw = self.db.get_my_gw(gameweek)
+        if not my_gw:
+            for gw in range(gameweek - 1, 0, -1):
+                my_gw = self.db.get_my_gw(gw)
+                if my_gw:
+                    break
         bank = my_gw.get("bank", 0) / 10.0 if my_gw else 0.0
 
         # Calculate free transfers
@@ -224,21 +244,25 @@ class AdviceService:
             pred = self.minutes.predict(pid, gameweek)
             xpts_est = self.xpts.predict_player_gw(pid, gameweek)
 
+            # Compute 5-GW sum
+            xpts_5gw = sum(self.xpts.predict_player_gw(pid, gw).mean for gw in range(gameweek, min(gameweek + 5, 39)))
+
             candidates_out.append(TransferCandidate(
                 player_id=pid,
                 name=f"{player['first_name']} {player['second_name']}",
                 position=self._position_name(player["element_type"]),
                 team=self._team_name(player["team_id"]),
                 price=player["now_cost"] / 10.0,
-                xpts_horizon=xpts_est.mean,
+                xpts_next_gw=xpts_est.mean,
+                xpts_5gw=xpts_5gw,
                 ci_90=xpts_est.ci_90,
                 p_start=pred.p_start,
                 expected_minutes=pred.expected_minutes,
                 confidence=xpts_est.confidence,
             ))
 
-        # Sort by xPts ascending (worst first)
-        candidates_out.sort(key=lambda c: c.xpts_horizon)
+        # Sort by 5-GW xPts ascending (worst first)
+        candidates_out.sort(key=lambda c: c.xpts_5gw)
 
         # Take bottom 3 as transfer-out candidates
         candidates_out = candidates_out[:3]
@@ -246,7 +270,7 @@ class AdviceService:
         # Find candidates in (same position, affordable)
         candidates_in = self._find_replacements(candidates_out, bank, gameweek)
 
-        # Evaluate best transfer
+        # Evaluate best transfer (using 5-GW xPts for decision)
         best_transfer = None
         best_net_gain = -999
 
@@ -328,18 +352,20 @@ class AdviceService:
     def _find_replacements(self, candidates_out: List, bank: float, gameweek: int) -> List:
         """Find same-position replacements for transfer-out candidates."""
         replacements = []
+        seen_player_ids = set()
 
-        for out_cand in candidates_out:
-            position = out_cand.position
-            max_price = out_cand.price + bank
+        # Collect unique positions needed
+        positions_needed = set(c.position for c in candidates_out)
 
-            # Find all players of same position not in squad
-            squad_pids = {p["player_id"] for p in self.db.get_my_picks(1)}
-            # Also check all GWs for current squad
-            all_squad_pids = set()
-            for gw in range(1, 15):
-                for p in self.db.get_my_picks(gw):
-                    all_squad_pids.add(p["player_id"])
+        # Find all players of same positions not in squad
+        squad_pids = {p["player_id"] for p in self.db.get_my_picks(1)}
+        all_squad_pids = set()
+        for gw in range(1, 15):
+            for p in self.db.get_my_picks(gw):
+                all_squad_pids.add(p["player_id"])
+
+        for position in positions_needed:
+            max_price = max(c.price for c in candidates_out if c.position == position) + bank
 
             players = self.db.fetchall(
                 """SELECT * FROM players
@@ -351,8 +377,15 @@ class AdviceService:
             )
 
             for p in players:
+                if p["player_id"] in seen_player_ids:
+                    continue
+                seen_player_ids.add(p["player_id"])
+
                 pred = self.minutes.predict(p["player_id"], gameweek)
                 xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
+
+                # Compute 5-GW sum
+                xpts_5gw = sum(self.xpts.predict_player_gw(p["player_id"], gw).mean for gw in range(gameweek, min(gameweek + 5, 39)))
 
                 replacements.append(TransferCandidate(
                     player_id=p["player_id"],
@@ -360,15 +393,16 @@ class AdviceService:
                     position=self._position_name(p["element_type"]),
                     team=self._team_name(p["team_id"]),
                     price=p["now_cost"] / 10.0,
-                    xpts_horizon=xpts_est.mean,
+                    xpts_next_gw=xpts_est.mean,
+                    xpts_5gw=xpts_5gw,
                     ci_90=xpts_est.ci_90,
                     p_start=pred.p_start,
                     expected_minutes=pred.expected_minutes,
                     confidence=xpts_est.confidence,
                 ))
 
-        # Sort by xPts descending
-        replacements.sort(key=lambda c: c.xpts_horizon, reverse=True)
+        # Sort by 5-GW xPts descending
+        replacements.sort(key=lambda c: c.xpts_5gw, reverse=True)
         return replacements[:10]
 
     def _compare_transfer(self, out_cand, in_cand, gameweek: int, free_transfers: int) -> TransferComparison:
@@ -389,8 +423,8 @@ class AdviceService:
         # Hit cost
         hit_cost = 4 if free_transfers <= 0 else 0
 
-        # xPts gain
-        xpts_gain = in_cand.xpts_horizon - out_cand.xpts_horizon
+        # xPts gain (using 5-GW for decision)
+        xpts_gain = in_cand.xpts_5gw - out_cand.xpts_5gw
         xpts_gain_ci = (
             in_cand.ci_90[0] - out_cand.ci_90[1],
             in_cand.ci_90[1] - out_cand.ci_90[0],
