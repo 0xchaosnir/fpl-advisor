@@ -162,10 +162,21 @@ class MinutesModel:
                     # Was playing, now injured - reset to low
                     return 0.1, 0.0
 
-        # Check for news indicating injury
+        chance = player.get("chance_of_playing_next_round")
         news = player.get("news", "")
-        if any(kw in news.lower() for kw in ["injury", "ruled out", "doubtful", "out for"]):
+
+        # If chance is provided, trust it - no hard reset override
+        if chance is not None:
+            return p_start, exp_mins
+
+        # No numeric chance AND severe news - hard reset
+        if any(kw in news.lower() for kw in ["ruled out", "out for", "long-term"]):
             return 0.1, 0.0
+
+        # No numeric chance, soft news - moderate reduction
+        if any(kw in news.lower() for kw in ["injury", "doubtful"]):
+            p_start = p_start * 0.5
+            return p_start, exp_mins
 
         return p_start, exp_mins
 
