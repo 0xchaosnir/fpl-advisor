@@ -7,7 +7,7 @@ from fpl_advisor.data.db import Database, EngineDecision, EngineDecisionRepo
 from fpl_advisor.services.advise import AdviceService
 from fpl_advisor.domain.fixtures import FixturesModel
 from fpl_advisor.domain.minutes import MinutesModel
-from fpl_advisor.domain.xpts import XptsEngine, SeasonAvgXptsEngine
+from fpl_advisor.domain.xpts import XptsEngine, SeasonAvgXptsEngine, NaiveBaseline
 
 
 class TestEngineDecisionReadsTable:
@@ -150,3 +150,31 @@ class TestEngineDecisionRepo:
         assert decision.n_gw_tested == 14
         assert decision.computed_at == "2024-01-01 12:00:00"
         assert decision.git_sha == "abc123"
+
+
+class TestSelectEngineReturnsNaiveBaseline:
+    """Engine selection can return NaiveBaseline when it wins."""
+
+    def test_select_engine_returns_naive_baseline_when_it_wins(self, tmp_path):
+        """season_avg_naive winner should return NaiveBaseline instance."""
+        db = Database(tmp_path / "test.db")
+        repo = EngineDecisionRepo(db)
+
+        # Seed with season_avg_naive having lower MAE
+        repo.upsert_engine("xpts", mae=2.5, rmse=3.5, spearman=0.20,
+                          n_gw_tested=14, git_sha="abc123")
+        repo.upsert_engine("season_avg_naive", mae=1.9, rmse=2.7, spearman=0.47,
+                          n_gw_tested=14, git_sha="abc123")
+
+        # Create advice service - it should read from engine_decision
+        fixtures_model = FixturesModel(db)
+        minutes_model = MinutesModel(db)
+        xpts_engine = XptsEngine(db, fixtures_model, minutes_model)
+
+        service = AdviceService(db, fixtures_model, minutes_model, xpts_engine)
+
+        # Verify it uses NaiveBaseline
+        assert isinstance(service.xpts, NaiveBaseline)
+        assert service.xpts.method == "season_avg"
+        assert "season_avg_naive" in service.get_engine_info()
+        assert "mae=1.900" in service.get_engine_info()

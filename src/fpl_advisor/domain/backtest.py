@@ -107,6 +107,10 @@ class BacktestRunner:
             baseline = NaiveBaseline(self.db, 'season_avg')
             results['season_avg'] = self._test_baseline(baseline, player_ids, player_positions, start_gw, end_gw, actuals)
 
+        if 'season_avg_naive' in models_to_test:
+            baseline = NaiveBaseline(self.db, 'season_avg')
+            results['season_avg_naive'] = self._test_baseline(baseline, player_ids, player_positions, start_gw, end_gw, actuals)
+
         # Find best model by MAE
         best_model = min(results.keys(), key=lambda k: results[k].mae)
 

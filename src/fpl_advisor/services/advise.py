@@ -121,6 +121,9 @@ class AdviceService:
             if decision.engine_name == "season_avg":
                 from ..domain.xpts import SeasonAvgXptsEngine
                 self.xpts = SeasonAvgXptsEngine(db, fixtures_model, minutes_model)
+            elif decision.engine_name == "season_avg_naive":
+                from ..domain.xpts import NaiveBaseline
+                self.xpts = NaiveBaseline(db, 'season_avg')
             else:
                 self.xpts = xpts_engine
 

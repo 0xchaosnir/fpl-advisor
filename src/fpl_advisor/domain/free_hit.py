@@ -307,10 +307,15 @@ class FreeHitOptimizer:
             chance = row['chance_of_playing_next_round']
             cost = row['now_cost'] / 10.0
 
-            if status not in ('a', 'available', None):
-                continue
-            if chance is not None and chance < 75:
-                continue
+            if chance is not None:
+                if chance < 75:
+                    continue
+            else:
+                # No numeric chance - use status as proxy
+                effective_status = status if status else 'a'
+                if effective_status in ('i', 's', 'u', 'n', 'd'):
+                    # injured, suspended, unavailable, not in squad, doubtful
+                    continue
 
             minutes = self.get_player_minutes(row['player_id'])
             if minutes < 300:

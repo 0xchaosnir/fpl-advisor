@@ -458,6 +458,17 @@ class NaiveBaseline:
             return 0.0
         return 0.0
 
+    def predict_player_gw(self, player_id: int, gw: int) -> PointEstimate:
+        """Return PointEstimate for compatibility with XptsEngine."""
+        pred = self.predict(player_id, gw)
+        return PointEstimate(
+            mean=pred,
+            ci_90=(pred * 0.5, pred * 1.5),
+            components={"base": pred},
+            method_version=f"naive-{self.method}",
+            confidence="medium",
+        )
+
 
 class SeasonAvgXptsEngine:
     """
