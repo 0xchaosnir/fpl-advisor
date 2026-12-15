@@ -102,6 +102,23 @@ CREATE TABLE IF NOT EXISTS fixtures (
     FOREIGN KEY (away_team_id) REFERENCES teams(team_id)
 );
 
+-- Fixture bookmaker odds
+CREATE TABLE IF NOT EXISTS fixture_odds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fixture_id INTEGER NOT NULL REFERENCES fixtures(fixture_id),
+    gameweek INTEGER NOT NULL,
+    home_team_id INTEGER NOT NULL,
+    away_team_id INTEGER NOT NULL,
+    home_win_odds REAL NOT NULL,
+    draw_odds REAL NOT NULL,
+    away_win_odds REAL NOT NULL,
+    over_2_5_odds REAL,
+    under_2_5_odds REAL,
+    source TEXT NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    UNIQUE(fixture_id, source)
+);
+
 -- Player gameweek stats
 CREATE TABLE IF NOT EXISTS player_gw (
     player_id INTEGER NOT NULL,
