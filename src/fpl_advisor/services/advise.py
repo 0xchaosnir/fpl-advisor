@@ -136,6 +136,16 @@ class AdviceService:
             }
             self.fallback_used = decision.engine_name != "xpts"
 
+    def _is_available(self, player_row: dict) -> bool:
+        """True if player is fit enough to be recommended.
+        Mirrors free_hit.py:310-318 pattern."""
+        chance = player_row.get("chance_of_playing_next_round")
+        if chance is not None:
+            return chance >= 75
+        # NULL chance -> status proxy
+        status = player_row.get("status", "u")
+        return status not in ("i", "s", "u", "n", "d")
+
     def get_engine_info(self) -> str:
         """Get a human-readable engine info string for output."""
         info = self.engine_metadata
@@ -176,6 +186,10 @@ class AdviceService:
             pid = starter["player_id"]
             player = self.db.get_player(pid)
             if not player:
+                continue
+
+            # Filter injured players from captain alternatives
+            if not self._is_available(player):
                 continue
 
             pred = self.minutes.predict(pid, gameweek)
@@ -414,6 +428,10 @@ class AdviceService:
                 if p["player_id"] in seen_player_ids:
                     continue
                 seen_player_ids.add(p["player_id"])
+
+                # Filter injured players from transfer targets
+                if not self._is_available(p):
+                    continue
 
                 pred = self.minutes.predict(p["player_id"], gameweek)
                 xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
