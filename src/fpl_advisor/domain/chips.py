@@ -327,7 +327,7 @@ class ChipsService:
             bench_sims = []
 
             for b in bench:
-                pred = self.minutes.predict(b["player_id"], gw)
+                pred = self.minutes.predict(b["player_id"], gw, backtest_mode=False)
                 est = self.xpts.predict_player_gw(b["player_id"], gw)
                 bench_total += est.mean
                 sims = self.xpts._simulate_points(b["player_id"], gw, n_sim=200)

@@ -157,11 +157,15 @@ class AdviceService:
 
     def get_captain_advice(self, gameweek: int) -> CaptainAdvice:
         """Get captain recommendation for a gameweek."""
-        # Get current squad - try target GW, fallback to latest available
+        # Get current squad - try target GW, fallback to latest available non-FH
         picks = self.db.get_my_picks(gameweek)
         if not picks:
-            # Find latest GW with picks
+            # Find latest GW with picks, skipping Free Hit GWs
             for gw in range(gameweek - 1, 0, -1):
+                # Check if this GW was a Free Hit
+                my_gw = self.db.get_my_gw(gw)
+                if my_gw and my_gw.get("chip") == "freehit":
+                    continue
                 picks = self.db.get_my_picks(gw)
                 if picks:
                     break
@@ -172,7 +176,7 @@ class AdviceService:
         # For now, use minutes model predictions
         live_minutes = {}
         for p in picks:
-            pred = self.minutes.predict(p["player_id"], gameweek)
+            pred = self.minutes.predict(p["player_id"], gameweek, backtest_mode=False)
             live_minutes[p["player_id"]] = int(pred.expected_minutes_total)
 
         # Determine current captain/VC
@@ -192,7 +196,7 @@ class AdviceService:
             if not self._is_available(player):
                 continue
 
-            pred = self.minutes.predict(pid, gameweek)
+            pred = self.minutes.predict(pid, gameweek, backtest_mode=False)
             xpts_est = self.xpts.predict_player_gw(pid, gameweek)
 
             options.append(CaptainOption(
@@ -221,7 +225,7 @@ class AdviceService:
         for p in starters:
             player = self.db.get_player(p["player_id"])
             if p.get("is_captain"):
-                pred = self.minutes.predict(p["player_id"], gameweek)
+                pred = self.minutes.predict(p["player_id"], gameweek, backtest_mode=False)
                 xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
                 current_captain = CaptainOption(
                     player_id=p["player_id"],
@@ -237,7 +241,7 @@ class AdviceService:
                     reason="current_captain",
                 )
             elif p.get("is_vice_captain"):
-                pred = self.minutes.predict(p["player_id"], gameweek)
+                pred = self.minutes.predict(p["player_id"], gameweek, backtest_mode=False)
                 xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
                 current_vc = CaptainOption(
                     player_id=p["player_id"],
@@ -263,10 +267,13 @@ class AdviceService:
 
     def get_transfer_advice(self, gameweek: int, candidate_pool: str = "auto") -> TransfersAdvice:
         """Get transfer recommendations for a gameweek."""
-        # Get current squad - try target GW, fallback to latest available
+        # Get current squad - try target GW, fallback to latest available non-FH
         picks = self.db.get_my_picks(gameweek)
         if not picks:
             for gw in range(gameweek - 1, 0, -1):
+                my_gw = self.db.get_my_gw(gw)
+                if my_gw and my_gw.get("chip") == "freehit":
+                    continue
                 picks = self.db.get_my_picks(gw)
                 if picks:
                     break
@@ -289,7 +296,7 @@ class AdviceService:
             if not player:
                 continue
 
-            pred = self.minutes.predict(pid, gameweek)
+            pred = self.minutes.predict(pid, gameweek, backtest_mode=False)
             xpts_est = self.xpts.predict_player_gw(pid, gameweek)
 
             # Compute 5-GW sum
@@ -433,7 +440,7 @@ class AdviceService:
                 if not self._is_available(p):
                     continue
 
-                pred = self.minutes.predict(p["player_id"], gameweek)
+                pred = self.minutes.predict(p["player_id"], gameweek, backtest_mode=False)
                 xpts_est = self.xpts.predict_player_gw(p["player_id"], gameweek)
 
                 # Compute 5-GW sum
