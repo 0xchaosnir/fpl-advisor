@@ -72,6 +72,7 @@ def mock_db():
             gameweek INTEGER NOT NULL,
             minutes INTEGER NOT NULL,
             started BOOLEAN NOT NULL,
+            points INTEGER NOT NULL,
             PRIMARY KEY (player_id, gameweek)
         );
     """)
@@ -112,19 +113,19 @@ def mock_db():
     # Player GW data for minutes model (recent GWs 10-15 for lookback=6)
     # Haaland (pid=11): played 90 min in all recent GWs
     for gw in range(10, 16):
-        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started) VALUES (11, ?, 90, 1)", (gw,))
+        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started, points) VALUES (11, ?, 90, 1, 1)", (gw,))
     # Odegaard (pid=12): played 90 min in all recent GWs
     for gw in range(10, 16):
-        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started) VALUES (12, ?, 90, 1)", (gw,))
+        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started, points) VALUES (12, ?, 90, 1, 1)", (gw,))
     # Palmer (pid=30): played 90 min in all recent GWs
     for gw in range(10, 16):
-        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started) VALUES (30, ?, 90, 1)", (gw,))
+        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started, points) VALUES (30, ?, 90, 1, 1)", (gw,))
     # Barnes (pid=21): played 90 min in all recent GWs
     for gw in range(10, 16):
-        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started) VALUES (21, ?, 90, 1)", (gw,))
+        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started, points) VALUES (21, ?, 90, 1, 1)", (gw,))
     # Saka (pid=20): injured, 0 min
     for gw in range(10, 16):
-        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started) VALUES (20, ?, 0, 0)", (gw,))
+        conn.execute("INSERT INTO player_gw (player_id, gameweek, minutes, started, points) VALUES (20, ?, 0, 0, 0)", (gw,))
 
     # My picks for GW16: squad with Haaland (captain), Odegaard, Palmer
     conn.execute("INSERT INTO my_picks (gameweek, slot, player_id, multiplier, is_captain, is_vice_captain) VALUES (16, 1, 11, 1, 1, 0)")  # Haaland captain

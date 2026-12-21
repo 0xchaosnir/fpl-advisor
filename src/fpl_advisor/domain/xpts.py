@@ -198,7 +198,7 @@ class XptsEngine:
 
         return float(np.clip(rel_attack, 0.5, 2.0))
 
-    def _simulate_points(self, player_id: int, gw: int, n_sim: int = 1000) -> np.ndarray:
+    def _simulate_points(self, player_id: int, gw: int, n_sim: int = 1000, backtest_mode: bool = False) -> np.ndarray:
         """Simulate points distribution using compound Poisson-Gamma."""
         np.random.seed(gw * 1000 + player_id)
 
@@ -229,7 +229,7 @@ class XptsEngine:
             return np.zeros(n_sim)
 
         # Get minutes prediction
-        mins_pred = self.minutes.predict(player_id, gw)
+        mins_pred = self.minutes.predict(player_id, gw, backtest_mode=backtest_mode)
         p_start = mins_pred.p_start
         exp_mins = mins_pred.expected_minutes
 
@@ -327,7 +327,7 @@ class XptsEngine:
             return PointEstimate(0, (0, 0), {}, "xpts-v1", "low")
 
         # Get minutes prediction
-        mins_pred = self.minutes.predict(player_id, gw)
+        mins_pred = self.minutes.predict(player_id, gw, backtest_mode=self.backtest_mode)
         p_start = mins_pred.p_start
         exp_mins = mins_pred.expected_minutes
 
@@ -394,7 +394,7 @@ class XptsEngine:
         mean = sum(components.values())
 
         # CI via simulation
-        sims = self._simulate_points(player_id, gw, n_sim=500)
+        sims = self._simulate_points(player_id, gw, n_sim=500, backtest_mode=self.backtest_mode)
         ci_90 = (float(np.percentile(sims, 5)), float(np.percentile(sims, 95)))
 
         confidence = mins_pred.confidence
@@ -417,7 +417,7 @@ class XptsEngine:
             est = self.predict_player_gw(player_id, gw)
             estimates.append(est)
             total_mean += est.mean
-            sims = self._simulate_points(player_id, gw, n_sim=500)
+            sims = self._simulate_points(player_id, gw, n_sim=500, backtest_mode=self.backtest_mode)
             total_sims.append(sims)
 
         if total_sims:
@@ -454,9 +454,13 @@ class NaiveBaseline:
                 return float(stats.get("points", 0))
             return 0.0
         elif self.method == "season_avg":
-            player = self.db.get_player(player_id)
-            if player:
-                return float(player.get("points_per_game", 0))
+            # Compute PPG from historical player_gw rows only (avoid leakage)
+            rows = self.db.fetchall(
+                'SELECT points FROM player_gw WHERE player_id = ? AND gameweek < ? AND minutes > 0',
+                (player_id, gw)
+            )
+            if rows:
+                return float(sum(r["points"] for r in rows) / len(rows))
             return 0.0
         return 0.0
 
