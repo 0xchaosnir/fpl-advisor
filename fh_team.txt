@@ -1,0 +1,28 @@
+GK:
+  Dean Henderson (Crystal Palace H vs Man Utd, d3) ep=2.0 Cp=100 GBP4.9m
+  David Raya Martín (Arsenal H vs Bournemouth, d3) ep=2.0 Cp=100 GBP6.2m
+  Kayne van Oevelen (Ipswich Town H vs Newcastle, d3) ep=0.0 Cp=? GBP4.5m
+  Anthony Patterson (Sunderland H vs Nottm Forest, d3) ep=0.0 Cp=? GBP4.0m
+  Guglielmo Vicario (Spurs A vs Hull City, d2) ep=0.0 Cp=? GBP4.5m
+  Ewen Jaouen (Newcastle A vs Ipswich Town, d2) ep=0.0 Cp=? GBP4.4m
+DEF:
+  Nordi Mukiele (Sunderland H vs Nottm Forest, d3) ep=5.2 Cp=100 GBP5.3m
+  Semi Ajayi (Hull City H vs Spurs, d3) ep=5.2 Cp=100 GBP4.2m
+  Nobel Mendy (Hull City H vs Spurs, d3) ep=4.8 Cp=100 GBP4.1m
+  Reinildo Mandava (Sunderland H vs Nottm Forest, d3) ep=4.5 Cp=100 GBP4.4m
+  Andrew Robertson (Spurs A vs Hull City, d2) ep=4.5 Cp=100 GBP4.3m
+  Murillo Costa dos Santos (Nottm Forest A vs Sunderland, d3) ep=4.5 Cp=100 GBP5.5m
+MID:
+  Florian Wirtz (Liverpool H vs Leeds, d3) ep=8.2 Cp=100 GBP8.0m
+  Jack Rudoni (Coventry H vs Aston Villa, d3) ep=7.5 Cp=100 GBP5.1m
+  Yéremy Pino Santos (Crystal Palace H vs Man Utd, d3) ep=6.8 Cp=100 GBP5.5m
+  Morgan Gibbs-White (Nottm Forest A vs Sunderland, d3) ep=6.5 Cp=100 GBP8.0m
+  Bruno Borges Fernandes (Man Utd A vs Crystal Palace, d2) ep=5.8 Cp=100 GBP11.6m
+  Dominik Szoboszlai (Liverpool H vs Leeds, d3) ep=5.8 Cp=100 GBP6.9m
+FWD:
+  Oli McBurnie (Hull City H vs Spurs, d3) ep=7.8 Cp=100 GBP5.6m
+  Jean-Philippe Mateta (Crystal Palace H vs Man Utd, d3) ep=5.0 Cp=100 GBP6.3m
+  Wilson Isidor (Sunderland H vs Nottm Forest, d3) ep=4.2 Cp=100 GBP5.3m
+  Jørgen Strand Larsen (Crystal Palace H vs Man Utd, d3) ep=4.2 Cp=100 GBP5.9m
+  Kai Havertz (Arsenal H vs Bournemouth, d3) ep=4.0 Cp=100 GBP7.4m
+  Brian Madjo (Aston Villa A vs Coventry, d2) ep=3.5 Cp=100 GBP5.3m

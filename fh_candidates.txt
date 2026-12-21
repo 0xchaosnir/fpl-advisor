@@ -1,0 +1,30 @@
+Eberechi Eze (MID, Arsenal H vs Bournemouth, d3) ep=6.0 Cp=None GBP6.2m
+Kai Havertz (FWD, Arsenal H vs Bournemouth, d3) ep=4.0 Cp=100 GBP7.4m
+Bart Verbruggen (GK, Brighton H vs Everton, d3) ep=5.8 Cp=None GBP4.8m
+Ferdi Kadıoğlu (DEF, Brighton H vs Everton, d3) ep=4.5 Cp=100 GBP4.3m
+Jack Rudoni (MID, Coventry H vs Aston Villa, d3) ep=7.5 Cp=100 GBP5.1m
+Brandon Thomas-Asante (FWD, Coventry H vs Aston Villa, d3) ep=5.0 Cp=None GBP5.0m
+Yéremy Pino Santos (MID, Crystal Palace H vs Man Utd, d3) ep=6.8 Cp=100 GBP5.5m
+Jean-Philippe Mateta (FWD, Crystal Palace H vs Man Utd, d3) ep=5.0 Cp=100 GBP6.3m
+Rodrigo Muniz Carvalho (FWD, Fulham H vs Brentford, d3) ep=6.8 Cp=None GBP5.3m
+Kenny Tete (DEF, Fulham H vs Brentford, d3) ep=4.5 Cp=100 GBP4.4m
+Oli McBurnie (FWD, Hull City H vs Spurs, d3) ep=7.8 Cp=100 GBP5.6m
+Konstantinos Tzolakis (GK, Hull City H vs Spurs, d3) ep=6.2 Cp=None GBP4.7m
+Dara O'Shea (DEF, Ipswich Town H vs Newcastle, d3) ep=3.0 Cp=None GBP3.9m
+Leif Davis (DEF, Ipswich Town H vs Newcastle, d3) ep=3.0 Cp=100 GBP4.0m
+Florian Wirtz (MID, Liverpool H vs Leeds, d3) ep=8.2 Cp=100 GBP8.0m
+Dominik Szoboszlai (MID, Liverpool H vs Leeds, d3) ep=5.8 Cp=100 GBP6.9m
+Robin Roefs (GK, Sunderland H vs Nottm Forest, d3) ep=5.8 Cp=None GBP4.8m
+Trai Hume (DEF, Sunderland H vs Nottm Forest, d3) ep=5.8 Cp=None GBP4.1m
+Joao Gomes (MID, Aston Villa A vs Coventry, d2) ep=5.2 Cp=100 GBP5.5m
+Alysson Edward Franco da Rocha dos Santos (MID, Aston Villa A vs Coventry, d2) ep=4.2 Cp=100 GBP5.0m
+Bruno Borges Fernandes (MID, Man Utd A vs Crystal Palace, d2) ep=5.8 Cp=100 GBP11.6m
+Matheus Santos Carneiro da Cunha (MID, Man Utd A vs Crystal Palace, d2) ep=4.2 Cp=None GBP7.7m
+James Maddison (MID, Spurs A vs Hull City, d2) ep=5.0 Cp=100 GBP6.2m
+Antonín Kinský (GK, Spurs A vs Hull City, d2) ep=4.8 Cp=None GBP4.5m
+Harvey Barnes (MID, Newcastle A vs Ipswich Town, d2) ep=8.2 Cp=None GBP6.4m
+Malick Thiaw (DEF, Newcastle A vs Ipswich Town, d2) ep=5.5 Cp=None GBP4.9m
+Dango Ouattara (MID, Brentford A vs Fulham, d3) ep=7.2 Cp=None GBP6.2m
+Kristoffer Ajer (DEF, Brentford A vs Fulham, d3) ep=6.0 Cp=None GBP4.6m
+Morgan Gibbs-White (MID, Nottm Forest A vs Sunderland, d3) ep=6.5 Cp=100 GBP8.0m
+Murillo Costa dos Santos (DEF, Nottm Forest A vs Sunderland, d3) ep=4.5 Cp=100 GBP5.5m

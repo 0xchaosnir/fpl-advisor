@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List, Tuple
 
 import typer
 from rich.console import Console
@@ -26,6 +26,9 @@ from fpl_advisor.domain.minutes import MinutesModel
 from fpl_advisor.domain.xpts import XptsEngine
 from fpl_advisor.domain.chips import ChipsService
 from fpl_advisor.services.advise import AdviceService
+from fpl_advisor.services.squad import SquadLoader, enrich_squad_players, apply_transfers, BaseSquad
+from fpl_advisor.domain.captain import determine_captain
+from fpl_advisor.domain.rules import get_rules_engine
 from fpl_advisor.cli.schemas import create_base_output, GwContext
 
 app = typer.Typer(
@@ -317,13 +320,383 @@ def health(
         raise typer.Exit(1)
 
 
+def _validate_squad(squad: BaseSquad) -> None:
+    """Validate squad constraints: 11 starters, 4 bench, max 3 per club."""
+    starters = [p for p in squad.players if p.slot <= 11]
+    bench = [p for p in squad.players if p.slot > 11]
+
+    if len(starters) != 11:
+        console.print(f"[red]Squad must have 11 starters, got {len(starters)}[/red]")
+        raise typer.Exit(1)
+
+    if len(bench) != 4:
+        console.print(f"[red]Squad must have 4 bench players, got {len(bench)}[/red]")
+        raise typer.Exit(1)
+
+    club_counts = {}
+    for p in squad.players:
+        club_counts[p.team_short] = club_counts.get(p.team_short, 0) + 1
+
+    max_club = max(club_counts.values()) if club_counts else 0
+    if max_club > 3:
+        console.print(f"[red]Squad cannot have more than 3 players from same club (found 4+)[/red]")
+        raise typer.Exit(1)
+
+
+def _build_squad_display(
+    ctx, gw: int, format: str, allow_stale: bool,
+    transfers: List[Tuple[str, str]], bank_override: Optional[float],
+) -> None:
+    """Build and display squad with transfer overlay."""
+    # Check staleness
+    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
+    staleness = health_service.check_staleness()
+    if staleness["gate_status"] == "blocked" and not allow_stale:
+        console.print(f"[red]{staleness['gate_message']}[/red]")
+        raise typer.Exit(1)
+    elif staleness["gate_status"] == "warning":
+        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
+
+    # Validate
+    try:
+        result = ctx.validator.run_for_gameweek(gw, allow_stale=allow_stale, require_reconciliation=False)
+    except Exception as e:
+        console.print(f"[red]Validation failed: {e}[/red]")
+        raise typer.Exit(1)
+
+    # Load base squad (skips Free Hit)
+    loader = SquadLoader(ctx.db)
+    base_squad = loader.get_base_squad(gw)
+
+    # Apply transfers in memory
+    base_squad, applied_transfers = apply_transfers(base_squad, transfers, ctx.db)
+
+    # Override bank if provided
+    if bank_override is not None:
+        base_squad.bank = bank_override
+        base_squad.total_value = base_squad.squad_value + bank_override
+
+    # Enrich with xPts, p_start, fixture, status
+    fixtures_model = FixturesModel(ctx.db)
+    minutes_model = MinutesModel(ctx.db)
+    xpts_engine = XptsEngine(ctx.db, fixtures_model, minutes_model)
+    enrich_squad_players(base_squad, xpts_engine, minutes_model, fixtures_model, backtest_mode=False)
+
+    # Build display
+    _display_squad(console, base_squad, format, ctx.settings.model_version, applied_transfers)
+
+
+def _display_squad(console: Console, squad: BaseSquad, format: str, model_version: str, applied_transfers: List[str]):
+    """Display squad in the required format."""
+    # Starting XI (slots 1-11)
+    starters = [p for p in squad.players if p.slot <= 11]
+    bench = [p for p in squad.players if p.slot > 11]
+
+    # Group starters by position and sort by xPts descending
+    pos_order = {"GK": 0, "DEF": 1, "MID": 2, "FWD": 3}
+    starters_by_pos = {}
+    for p in starters:
+        starters_by_pos.setdefault(p.position, []).append(p)
+    for pos in starters_by_pos:
+        starters_by_pos[pos].sort(key=lambda x: -x.xpts_next)
+
+    # Formation from starting XI
+    pos_counts = {pos: len(starters_by_pos.get(pos, [])) for pos in ["GK", "DEF", "MID", "FWD"]}
+    formation = f"{pos_counts['GK']}-{pos_counts['DEF']}-{pos_counts['MID']}-{pos_counts['FWD']}"
+
+    # Engine info
+    console.print(f"engine: xpts-v1")
+
+    if format == "plain":
+        console.print(f"GW{squad.planning_gw} Squad (source: {squad.source_label}" +
+                      (f", transfers: {', '.join(applied_transfers)}" if applied_transfers else "") + ")")
+        console.print(f"Formation: {formation}")
+        console.print()
+
+        # Starting XI
+        console.print("STARTING XI:")
+        for pos in ["GK", "DEF", "MID", "FWD"]:
+            for p in starters_by_pos.get(pos, []):
+                cap = " C" if p.is_captain else (" VC" if p.is_vice_captain else "")
+                status_str = f" [{p.status_flag}]" if p.status_flag else ""
+                console.print(f"  {p.position:3} {p.web_name:>15} {p.team_short:>3} {p.opp:>12} £{p.price:>5.1f} xPts={p.xpts_next:.3f} p_start={p.p_start:.3f}{cap}{status_str}")
+
+        # Bench
+        console.print()
+        console.print("BENCH:")
+        for p in bench:
+            cap = " C" if p.is_captain else (" VC" if p.is_vice_captain else "")
+            status_str = f" [{p.status_flag}]" if p.status_flag else ""
+            console.print(f"  {p.position:3} {p.web_name:>15} {p.team_short:>3} {p.opp:>12} £{p.price:>5.1f} xPts={p.xpts_next:.3f} p_start={p.p_start:.3f}{cap}{status_str}")
+
+        # Footer
+        xi_total = sum(p.xpts_next * (2 if p.is_captain else 1) for p in starters)
+        bench_total = sum(p.xpts_next for p in bench)
+        console.print()
+        console.print(f"XI total (C doubled): {xi_total:.2f}")
+        console.print(f"Bench total: {bench_total:.2f}")
+        console.print(f"Bank: £{squad.bank:.1f}m")
+
+        # Club counts
+        club_counts = {}
+        for p in squad.players:
+            club_counts[p.team_short] = club_counts.get(p.team_short, 0) + 1
+        max_club = max(club_counts.values()) if club_counts else 0
+        club_str = ", ".join(f"{c}:{n}" for c, n in sorted(club_counts.items()))
+        console.print(f"Checks: 11 starters, 4 bench, max 3 per club ({'OK' if max_club <= 3 else 'FAIL'}): {club_str}")
+
+    elif format == "json":
+        # Build JSON output
+        players_output = []
+        for p in squad.players:
+            players_output.append({
+                "slot": p.slot,
+                "player_id": p.player_id,
+                "name": p.web_name,
+                "position": p.position,
+                "team": p.team_short,
+                "opponent": p.opp,
+                "price": p.price,
+                "xpts_next": p.xpts_next,
+                "p_start": p.p_start,
+                "status_flag": p.status_flag,
+                "multiplier": p.multiplier,
+                "is_captain": p.is_captain,
+                "is_vice_captain": p.is_vice_captain,
+            })
+
+        xi_total = sum(p.xpts_next * (2 if p.is_captain else 1) for p in starters)
+        bench_total = sum(p.xpts_next for p in bench)
+
+        output = create_base_output(
+            command="squad",
+            gw_context=GwContext(
+                review_gw=None,
+                decision_gw=squad.planning_gw,
+                live_gw=squad.planning_gw,
+                reason="cli_override",
+                status="pre_deadline",
+                deadline_utc=None,
+                season="2026-27",
+            ),
+            data_as_of={},
+            model_version=model_version,
+            result={
+                "gameweek": squad.planning_gw,
+                "source": squad.source_label,
+                "transfers": applied_transfers,
+                "formation": formation,
+                "players": players_output,
+                "bank": squad.bank,
+                "squad_value": squad.squad_value,
+                "total_value": squad.total_value,
+                "xi_total": xi_total,
+                "bench_total": bench_total,
+            },
+        )
+        output_json(output.to_dict())
+    else:
+        # Rich format - build dict and use output_rich
+        players_output = []
+        for p in squad.players:
+            players_output.append({
+                "slot": p.slot,
+                "player_id": p.player_id,
+                "name": p.web_name,
+                "position": p.position,
+                "team": p.team_short,
+                "opponent": p.opp,
+                "price": p.price,
+                "xpts_next": p.xpts_next,
+                "p_start": p.p_start,
+                "status_flag": p.status_flag,
+                "multiplier": p.multiplier,
+                "is_captain": p.is_captain,
+                "is_vice_captain": p.is_vice_captain,
+            })
+
+        xi_total = sum(p.xpts_next * (2 if p.is_captain else 1) for p in starters)
+        bench_total = sum(p.xpts_next for p in bench)
+
+        output = create_base_output(
+            command="squad",
+            gw_context=GwContext(
+                review_gw=None,
+                decision_gw=squad.planning_gw,
+                live_gw=squad.planning_gw,
+                reason="cli_override",
+                status="pre_deadline",
+                deadline_utc=None,
+                season="2026-27",
+            ),
+            data_as_of={},
+            model_version=model_version,
+            result={
+                "gameweek": squad.planning_gw,
+                "source": squad.source_label,
+                "transfers": applied_transfers,
+                "formation": formation,
+                "players": players_output,
+                "bank": squad.bank,
+                "squad_value": squad.squad_value,
+                "total_value": squad.total_value,
+                "xi_total": xi_total,
+                "bench_total": bench_total,
+            },
+        )
+        output_rich(output.to_dict())
+
+
+def _display_captain_plan(
+    console: Console,
+    squad: BaseSquad,
+    format: str,
+    advice_service: AdviceService,
+    applied_transfers: List[str],
+    gw_context: GwContext,
+    model_version: str,
+) -> None:
+    """Display captain plan using squad and single-GW xPts."""
+    starters = [p for p in squad.players if p.slot <= 11]
+    rules = get_rules_engine()
+
+    # Determine current captain/VC
+    current_captain = next((p for p in starters if p.is_captain), None)
+    current_vc = next((p for p in starters if p.is_vice_captain), None)
+
+    # Evaluate each starter as captain option
+    options = []
+    for starter in starters:
+        pid = starter.player_id
+        player = advice_service.db.get_player(pid)
+        if not player:
+            continue
+
+        # Filter injured players
+        if not advice_service._is_available(player):
+            continue
+
+        xpts_est = advice_service.xpts.predict_player_gw(pid, squad.planning_gw)
+        pred = advice_service.minutes.predict(pid, squad.planning_gw)
+
+        options.append({
+            "player_id": pid,
+            "name": starter.web_name,
+            "position": starter.position,
+            "team": starter.team_short,
+            "xpts": xpts_est.mean,
+            "ci_90": xpts_est.ci_90,
+            "p_start": pred.p_start,
+            "expected_minutes": pred.expected_minutes,
+            "is_current_captain": starter.is_captain,
+            "is_current_vc": starter.is_vice_captain,
+            "opp": starter.opp,
+            "status_flag": starter.status_flag,
+        })
+
+    # Sort by xPts descending
+    options.sort(key=lambda o: -o["xpts"])
+
+    # Top is recommended
+    recommended = options[0] if options else None
+
+    if format == "plain":
+        console.print(f"engine: xpts-v1")
+        console.print(f"GW{squad.planning_gw} Captain (source: {squad.source_label}" +
+                      (f", transfers: {', '.join(applied_transfers)}" if applied_transfers else "") + ")")
+        console.print()
+
+        if recommended:
+            console.print(f"Recommended: {recommended['name']} ({recommended['position']}, {recommended['team']}) - xPts: {recommended['xpts']:.3f} {recommended['opp']} p_start={recommended['p_start']:.3f}")
+        if current_captain:
+            cap_xpts = next((o["xpts"] for o in options if o["player_id"] == current_captain.player_id), 0)
+            console.print(f"Current C: {current_captain.web_name} - xPts: {cap_xpts:.3f}")
+        if current_vc:
+            vc_xpts = next((o["xpts"] for o in options if o["player_id"] == current_vc.player_id), 0)
+            console.print(f"Current VC: {current_vc.web_name} - xPts: {vc_xpts:.3f}")
+
+        console.print()
+        console.print("All starters (within 1.0 of top flagged):")
+        top_xpts = options[0]["xpts"] if options else 0
+        threshold = top_xpts - 1.0
+        for o in options:
+            flag = " FLAG" if o["xpts"] >= threshold else ""
+            status_str = f" [{o['status_flag']}]" if o['status_flag'] else ""
+            console.print(f"  {o['name']:>15} ({o['position']}, {o['team']}) xPts={o['xpts']:.3f} {o['opp']:>12} p_start={o['p_start']:.3f}{status_str}{flag}")
+
+        # Vice-captain from different match
+        if len(options) >= 2:
+            rec_match = options[0]["opp"]
+            vc_candidate = next((o for o in options[1:] if o["opp"] != rec_match), options[1] if len(options) > 1 else None)
+            if vc_candidate:
+                console.print(f"\nSuggested VC (different match): {vc_candidate['name']} ({vc_candidate['position']}, {vc_candidate['team']}) xPts={vc_candidate['xpts']:.3f} {vc_candidate['opp']}")
+
+    elif format == "json":
+        output = create_base_output(
+            command="plan captain",
+            gw_context=gw_context,
+            data_as_of={},
+            model_version=model_version,
+            result={
+                "gameweek": squad.planning_gw,
+                "source": squad.source_label,
+                "transfers": applied_transfers,
+                "recommended": recommended,
+                "alternatives": options[1:],
+                "current_captain": {
+                    "player_id": current_captain.player_id,
+                    "name": current_captain.web_name,
+                    "xpts": next((o["xpts"] for o in options if o["player_id"] == current_captain.player_id), 0)
+                } if current_captain else None,
+                "current_vc": {
+                    "player_id": current_vc.player_id,
+                    "name": current_vc.web_name,
+                    "xpts": next((o["xpts"] for o in options if o["player_id"] == current_vc.player_id), 0)
+                } if current_vc else None,
+            },
+            reasons=["Based on single-GW xPts", "VC from different match"],
+            warnings=[],
+        )
+        output_json(output.to_dict())
+    else:
+        # Rich format
+        output = create_base_output(
+            command="plan captain",
+            gw_context=gw_context,
+            data_as_of={},
+            model_version=model_version,
+            result={
+                "gameweek": squad.planning_gw,
+                "source": squad.source_label,
+                "transfers": applied_transfers,
+                "recommended": recommended,
+                "alternatives": options[1:],
+                "current_captain": {
+                    "player_id": current_captain.player_id,
+                    "name": current_captain.web_name,
+                    "xpts": next((o["xpts"] for o in options if o["player_id"] == current_captain.player_id), 0)
+                } if current_captain else None,
+                "current_vc": {
+                    "player_id": current_vc.player_id,
+                    "name": current_vc.web_name,
+                    "xpts": next((o["xpts"] for o in options if o["player_id"] == current_vc.player_id), 0)
+                } if current_vc else None,
+            },
+            reasons=["Based on single-GW xPts", "VC from different match"],
+            warnings=[],
+        )
+        output_rich(output.to_dict())
+
+
 @app.command()
 def squad(
     gw: Optional[int] = typer.Option(None, "--gw", "-g", help="Gameweek (default: current)"),
-    format: str = typer.Option("rich", "--format", "-f", help="Output format (rich/json/plain)"),
+    format: str = typer.Option("plain", "--format", "-f", help="Output format (rich/json/plain)"),
     allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
+    transfer: Optional[List[str]] = typer.Option(None, "--transfer", help="Transfer in format 'Out:In' (repeatable)"),
+    bank: Optional[float] = typer.Option(None, "--bank", help="Bank override in millions"),
 ):
-    """Show squad for a gameweek."""
+    """Show squad for a gameweek with optional transfer overlay."""
     ctx = get_context()
 
     # Determine GW
@@ -343,79 +716,17 @@ def squad(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(1)
 
-    # Check staleness
-    health_service = HealthService(ctx.db, ctx.raw_store, ctx.validator)
-    staleness = health_service.check_staleness()
-    if staleness["gate_status"] == "blocked" and not allow_stale:
-        console.print(f"[red]{staleness['gate_message']}[/red]")
-        raise typer.Exit(1)
-    elif staleness["gate_status"] == "warning":
-        console.print(f"[yellow]{staleness['gate_message']}[/yellow]")
+    # Parse transfers
+    transfers = []
+    if transfer:
+        for t in transfer:
+            if ":" not in t:
+                console.print(f"[red]Invalid transfer format: '{t}'. Use 'Out:In'[/red]")
+                raise typer.Exit(1)
+            out_name, in_name = t.split(":", 1)
+            transfers.append((out_name.strip(), in_name.strip()))
 
-    # Validate
-    try:
-        result = ctx.validator.run_for_gameweek(gw, allow_stale=allow_stale, require_reconciliation=False)
-    except Exception as e:
-        console.print(f"[red]Validation failed: {e}[/red]")
-        raise typer.Exit(1)
-
-    # Get picks
-    picks = ctx.db.get_my_picks(gw)
-    my_gw = ctx.db.get_my_gw(gw)
-
-    # Build output
-    players = []
-    for pick in picks:
-        player = ctx.db.get_player(pick["player_id"])
-        if player:
-            players.append({
-                "slot": pick["slot"],
-                "player_id": pick["player_id"],
-                "name": f"{player['first_name']} {player['second_name']}",
-                "team_id": player["team_id"],
-                "position": ["GK", "DEF", "MID", "FWD"][player["element_type"] - 1],
-                "price": player["now_cost"] / 10,
-                "multiplier": pick["multiplier"],
-                "is_captain": pick["is_captain"],
-                "is_vice_captain": pick["is_vice_captain"],
-            })
-
-    gw_context = GwContext(
-        review_gw=None,
-        decision_gw=gw,
-        live_gw=gw,
-        reason="cli_override" if gw else "clock_derived",
-        status="pre_deadline",
-        deadline_utc=None,
-        season=ctx.rules.season,
-    )
-
-    # Budget
-    budget = ctx.db.current_budget(2219909, gw)
-
-    output = create_base_output(
-        command="squad",
-        gw_context=gw_context,
-        data_as_of={},
-        model_version=ctx.settings.model_version,
-        result={
-            "gameweek": gw,
-            "formation": "4-4-2",  # Would compute from positions
-            "players": players,
-            "bank": budget.bank,
-            "value": budget.total,
-        },
-    )
-
-    if format == "json":
-        output_json(output.to_dict())
-    elif format == "plain":
-        console.print(f"GW{gw} Squad:")
-        for p in players:
-            cap = " (C)" if p["is_captain"] else " (VC)" if p["is_vice_captain"] else ""
-            console.print(f"  {p['slot']:2d}. {p['name']} ({p['position']}, £{p['price']:.1f}m){cap}")
-    else:
-        output_rich(output.to_dict())
+    _build_squad_display(ctx, gw, format, allow_stale, transfers, bank)
 
 
 @app.command()
@@ -573,6 +884,7 @@ def plan(
     allow_stale: bool = typer.Option(False, "--allow-stale", help="Allow stale data"),
     out_player: Optional[int] = typer.Option(None, "--out", help="Player ID to transfer out (for compare)"),
     in_player: Optional[int] = typer.Option(None, "--in", help="Player ID to transfer in (for compare)"),
+    transfer: Optional[List[str]] = typer.Option(None, "--transfer", help="Transfer in format 'Out:In' (repeatable)"),
 ):
     """Plan for next gameweek: captain, transfers, compare, chips."""
     ctx = get_context()
@@ -610,10 +922,30 @@ def plan(
         console.print(f"[red]Validation failed: {e}[/red]")
         raise typer.Exit(1)
 
-    # Create advice service
+    # Parse transfers
+    transfers = []
+    if transfer:
+        for t in transfer:
+            if ":" not in t:
+                console.print(f"[red]Invalid transfer format: '{t}'. Use 'Out:In'[/red]")
+                raise typer.Exit(1)
+            out_name, in_name = t.split(":", 1)
+            transfers.append((out_name.strip(), in_name.strip()))
+
+    # Load base squad (skips Free Hit)
+    loader = SquadLoader(ctx.db)
+    base_squad = loader.get_base_squad(gw)
+
+    # Apply transfers in memory
+    base_squad, applied_transfers = apply_transfers(base_squad, transfers, ctx.db)
+
+    # Enrich with xPts, p_start, fixture, status
     fixtures_model = FixturesModel(ctx.db)
     minutes_model = MinutesModel(ctx.db)
     xpts_engine = XptsEngine(ctx.db, fixtures_model, minutes_model)
+    enrich_squad_players(base_squad, xpts_engine, minutes_model, fixtures_model, backtest_mode=False)
+
+    # Build AdviceService with the same models
     advice_service = AdviceService(ctx.db, fixtures_model, minutes_model, xpts_engine)
 
     gw_context = GwContext(
@@ -627,50 +959,75 @@ def plan(
     )
 
     if subcommand == "captain":
-        captain_advice = advice_service.get_captain_advice(gw)
+        _display_captain_plan(console, base_squad, format, advice_service, applied_transfers, gw_context, ctx.settings.model_version)
+
+    elif subcommand == "transfers":
+        transfers_advice = advice_service.get_transfer_advice(gw)
 
         output = create_base_output(
-            command="plan captain",
+            command="plan transfers",
             gw_context=gw_context,
             data_as_of={},
             model_version=ctx.settings.model_version,
             result={
                 "gameweek": gw,
-                "recommended": {
-                    "player_id": captain_advice.recommended.player_id,
-                    "name": captain_advice.recommended.name,
-                    "position": captain_advice.recommended.position,
-                    "team": captain_advice.recommended.team,
-                    "xpts": captain_advice.recommended.xpts,
-                    "ci_90": captain_advice.recommended.ci_90,
-                    "p_start": captain_advice.recommended.p_start,
-                    "expected_minutes": captain_advice.recommended.expected_minutes,
-                },
-                "alternatives": [
+                "free_transfers": transfers_advice.free_transfers,
+                "bank": transfers_advice.bank,
+                "no_transfer_baseline": transfers_advice.no_transfer_baseline,
+                "candidates_out": [
                     {
-                        "player_id": a.player_id,
-                        "name": a.name,
-                        "position": a.position,
-                        "team": a.team,
-                        "xpts": a.xpts,
-                        "ci_90": a.ci_90,
-                        "p_start": a.p_start,
-                        "expected_minutes": a.expected_minutes,
+                        "player_id": c.player_id,
+                        "name": c.name,
+                        "position": c.position,
+                        "team": c.team,
+                        "price": c.price,
+                        "xpts_next_gw": c.xpts_next_gw,
+                        "xpts_5gw": c.xpts_5gw,
+                        "ci_90": c.ci_90,
+                        "p_start": c.p_start,
+                        "expected_minutes": c.expected_minutes,
+                        "confidence": c.confidence,
                     }
-                    for a in captain_advice.alternatives
+                    for c in transfers_advice.candidates_out
                 ],
-                "current_captain": {
-                    "player_id": captain_advice.current_captain.player_id,
-                    "name": captain_advice.current_captain.name,
-                    "xpts": captain_advice.current_captain.xpts,
-                } if captain_advice.current_captain else None,
-                "current_vc": {
-                    "player_id": captain_advice.current_vc.player_id,
-                    "name": captain_advice.current_vc.name,
-                    "xpts": captain_advice.current_vc.xpts,
-                } if captain_advice.current_vc else None,
+                "candidates_in": [
+                    {
+                        "player_id": c.player_id,
+                        "name": c.name,
+                        "position": c.position,
+                        "team": c.team,
+                        "price": c.price,
+                        "xpts_next_gw": c.xpts_next_gw,
+                        "xpts_5gw": c.xpts_5gw,
+                        "ci_90": c.ci_90,
+                        "p_start": c.p_start,
+                        "expected_minutes": c.expected_minutes,
+                        "confidence": c.confidence,
+                    }
+                    for c in transfers_advice.candidates_in
+                ],
+                "best_transfer": {
+                    "out_player": {
+                        "player_id": transfers_advice.best_transfer.out_player.player_id,
+                        "name": transfers_advice.best_transfer.out_player.name,
+                        "xpts_next_gw": transfers_advice.best_transfer.out_player.xpts_next_gw,
+                        "xpts_5gw": transfers_advice.best_transfer.out_player.xpts_5gw,
+                    } if transfers_advice.best_transfer and transfers_advice.best_transfer.out_player else None,
+                    "in_player": {
+                        "player_id": transfers_advice.best_transfer.in_player.player_id,
+                        "name": transfers_advice.best_transfer.in_player.name,
+                        "xpts_next_gw": transfers_advice.best_transfer.in_player.xpts_next_gw,
+                        "xpts_5gw": transfers_advice.best_transfer.in_player.xpts_5gw,
+                    } if transfers_advice.best_transfer and transfers_advice.best_transfer.in_player else None,
+                    "xpts_gain": transfers_advice.best_transfer.xpts_gain if transfers_advice.best_transfer else 0,
+                    "net_gain": transfers_advice.best_transfer.net_gain if transfers_advice.best_transfer else 0,
+                    "hit_cost": transfers_advice.best_transfer.hit_cost if transfers_advice.best_transfer else 0,
+                    "valid": transfers_advice.best_transfer.valid if transfers_advice.best_transfer else False,
+                } if transfers_advice.best_transfer else None,
+                "no_transfer_baseline": transfers_advice.no_transfer_baseline,
+                "per_gw_table": transfers_advice.per_gw_table,
             },
-            reasons=[f"Based on horizon xPts over 5 GWs"],
+            reasons=transfers_advice.reasons,
             warnings=[],
         )
 
@@ -864,14 +1221,8 @@ def plan(
         engine_line = advice_service.get_engine_info()
         console.print(f"{engine_line}")
         if subcommand == "captain":
-            console.print(f"GW{gw} Captain Recommendation:")
-            rec = captain_advice.recommended
-            console.print(f"  Recommended: {rec.name} ({rec.position}, {rec.team}) - xPts: {rec.xpts:.1f}")
-            console.print(f"  Current C: {captain_advice.current_captain.name if captain_advice.current_captain else 'None'}")
-            console.print(f"  Current VC: {captain_advice.current_vc.name if captain_advice.current_vc else 'None'}")
-            console.print("\nAlternatives:")
-            for a in captain_advice.alternatives[:3]:
-                console.print(f"  {a.name} ({a.position}, {a.team}) - xPts: {a.xpts:.1f}")
+            # Already displayed by _display_captain_plan
+            pass
 
         elif subcommand == "transfers":
             console.print(f"GW{gw} Transfer Advice:")

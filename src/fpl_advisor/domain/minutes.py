@@ -57,8 +57,14 @@ class MinutesModel:
             self._position_avg_starts[etype] = np.mean(starts) if starts else 0.7
             self._position_avg_mins[etype] = np.mean(mins) if mins else 60
 
-    def predict(self, player_id: int, current_gw: int, lookback: int = 6) -> MinutesPrediction:
-        """Predict minutes for a player in the next gameweek."""
+    def predict(self, player_id: int, current_gw: int, lookback: int = 6, backtest_mode: bool = False) -> MinutesPrediction:
+        """Predict minutes for a player in the next gameweek.
+
+        Args:
+            backtest_mode: If True, ignores status, chance_of_playing_next_round, news,
+                          and points_per_game. Uses only player_gw rows with gameweek < current_gw.
+                          Live predictions (backtest_mode=False) use all available current-state fields.
+        """
         player = self.db.get_player(player_id)
         if not player:
             return MinutesPrediction(
@@ -97,17 +103,21 @@ class MinutesModel:
         start_values = [1.0 if s.get("started", False) else 0.0 for s in recent_stats]
         p_start = np.average(start_values, weights=weights)
 
-        # Adjust for chance_of_playing_next_round
-        chance = player.get("chance_of_playing_next_round")
-        if chance is not None:
-            p_start = p_start * 0.7 + (chance / 100.0) * 0.3
+        # Adjust for chance_of_playing_next_round (live mode only)
+        if not backtest_mode:
+            chance = player.get("chance_of_playing_next_round")
+            if chance is not None:
+                p_start = p_start * 0.7 + (chance / 100.0) * 0.3
+            else:
+                # No news - use status
+                status = player.get("status", "u")
+                if status == "a":
+                    p_start = p_start * 0.8 + 0.2  # available boost
+                elif status in ("i", "s", "u", "n", "d"):
+                    p_start = p_start * 0.3  # injury/suspension risk
         else:
-            # No news - use status
-            status = player.get("status", "u")
-            if status == "a":
-                p_start = p_start * 0.8 + 0.2  # available boost
-            elif status in ("i", "s", "u", "n", "d"):
-                p_start = p_start * 0.3  # injury/suspension risk
+            # In backtest mode, chance is not defined
+            chance = None
 
         # Expected minutes given start
         started_stats = [s for s in recent_stats if s.get("started", False)]
@@ -125,8 +135,9 @@ class MinutesModel:
             p_start = p_start * (1 - shrink) + self._position_avg_starts.get(pos, 0.7) * shrink
             exp_mins = exp_mins * (1 - shrink) + self._position_avg_mins.get(pos, 60) * shrink
 
-        # Check for long injury reset
-        p_start, exp_mins = self._check_injury_reset(player, p_start, exp_mins, recent_stats)
+        # Check for long injury reset (live mode only)
+        if not backtest_mode:
+            p_start, exp_mins = self._check_injury_reset(player, p_start, exp_mins, recent_stats)
 
         expected_total = p_start * exp_mins
 

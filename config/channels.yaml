@@ -1,0 +1,18 @@
+# FPL YouTube channel IDs for RSS feeds
+# Format: CHANNEL_ID: "Channel Name"
+#
+# How to find a channel's ID:
+#   1. Go to the channel's "Videos" tab
+#   2. Check the RSS URL in the address bar
+#   3. Or inspect page source for:
+#      <link rel="alternate" type="application/atom+xml" href="https://www.youtube.com/feeds/videos.xml?channel_id=XXXX">
+#
+# NOTE: YouTube RSS feeds are currently returning 404 errors.
+# Alternative: use YouTube Data API (requires Google API key) or scrape the channel page.
+#
+# Replace the keys with channel IDs and values with channel names:
+# Example:
+FPL Raptor: ""
+FPL Harry: ""
+Let's Talk FPL: ""
+FPL Mate: ""

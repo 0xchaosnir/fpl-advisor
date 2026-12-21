@@ -59,6 +59,7 @@ class XptsEngine:
         lookback_gws: int = 6,
         decay_half_life: float = 3.0,
         horizon_gws: int = 5,
+        backtest_mode: bool = False,
     ):
         self.db = db
         self.fixtures = fixtures_model
@@ -67,6 +68,7 @@ class XptsEngine:
         self.lookback = lookback_gws
         self.decay_half_life = decay_half_life
         self.horizon = horizon_gws
+        self.backtest_mode = backtest_mode
 
         # Position averages for shrinkage
         self._pos_avg_rates = {}
@@ -477,11 +479,18 @@ class SeasonAvgXptsEngine:
     This is used when the component xPts model doesn't beat the naive baseline in backtest.
     """
 
-    def __init__(self, db: Database, fixtures_model: FixturesModel, minutes_model: MinutesModel):
+    def __init__(
+        self,
+        db: Database,
+        fixtures_model: FixturesModel,
+        minutes_model: MinutesModel,
+        backtest_mode: bool = False,
+    ):
         self.db = db
         self.fixtures = fixtures_model
         self.minutes = minutes_model
         self.rules = get_rules_engine()
+        self.backtest_mode = backtest_mode
 
     def predict_player_gw(self, player_id: int, gw: int) -> PointEstimate:
         """Predict xPts using season_avg × minutes × fixture_factor."""
@@ -512,12 +521,21 @@ class SeasonAvgXptsEngine:
             return PointEstimate(0, (0, 0), {}, "season_avg-fallback", "low")
 
         # Get minutes prediction
-        mins_pred = self.minutes.predict(player_id, gw)
+        mins_pred = self.minutes.predict(player_id, gw, backtest_mode=self.backtest_mode)
         p_start = mins_pred.p_start
         exp_mins = mins_pred.expected_minutes
 
         # Get season average points (ppg)
-        ppg = player.get("points_per_game", 2.0)
+        if self.backtest_mode:
+            # Compute PPG from player_gw rows with gameweek < gw ONLY
+            rows = self.db.fetchall('''
+                SELECT points FROM player_gw
+                WHERE player_id = ? AND gameweek < ? AND minutes > 0
+            ''', (player_id, gw))
+            points_list = [row["points"] for row in rows]
+            ppg = sum(points_list) / len(points_list) if points_list else 0.0
+        else:
+            ppg = player.get("points_per_game", 2.0)
 
         # Get fixture-specific factors
         ratings = self.fixtures.compute_team_ratings(gw, 6)
