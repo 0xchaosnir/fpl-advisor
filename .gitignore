@@ -1,0 +1,30 @@
+﻿# Compiled Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Raw API dumps (huge)
+raw/
+
+# Reference repos (read-only, large)
+refs/
+
+# Backtest CSVs (large)
+data/backtest/
+
+# Databases - never track these, git operations must not overwrite them
+data/*.db
+*.sqlite
+*.sqlite3
+
+# Scratch / debug / logs
+check_db.py
+*.txt
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment
+.venv/
