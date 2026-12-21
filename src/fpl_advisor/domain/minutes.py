@@ -4,6 +4,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from .constants import NOT_AVAILABLE_STATUSES
 from ..data.db import Database
 
 
@@ -111,9 +112,9 @@ class MinutesModel:
             else:
                 # No news - use status
                 status = player.get("status", "u")
-                if status == "a":
+                if status == "available":
                     p_start = p_start * 0.8 + 0.2  # available boost
-                elif status in ("i", "s", "u", "n", "d"):
+                elif status in NOT_AVAILABLE_STATUSES:
                     p_start = p_start * 0.3  # injury/suspension risk
         else:
             # In backtest mode, chance is not defined

@@ -15,11 +15,11 @@ class TestFreeHitStatusFiltering:
 
     def test_free_hit_skips_null_chance_with_unavailable_status(self):
         """NULL chance + injured/suspended status should exclude player."""
-        # Create mock database that returns a player with NULL chance and status='i'
+        # Create mock database that returns a player with NULL chance and status='injured'
         db = MagicMock()
         db.fetchall.return_value = [
             {'player_id': 1001, 'web_name': 'TestPlayer', 'team_id': 1, 'element_type': 3,
-             'now_cost': 50, 'status': 'i', 'chance_of_playing_next_round': None}
+             'now_cost': 50, 'status': 'injured', 'chance_of_playing_next_round': None}
         ]
 
         fixtures_model = MagicMock()
@@ -59,7 +59,7 @@ class TestFreeHitStatusFiltering:
         db = MagicMock()
         db.fetchall.return_value = [
             {'player_id': 1003, 'web_name': 'SuspendedPlayer', 'team_id': 1, 'element_type': 3,
-             'now_cost': 50, 'status': 's', 'chance_of_playing_next_round': None}
+             'now_cost': 50, 'status': 'suspended', 'chance_of_playing_next_round': None}
         ]
 
         fixtures_model = MagicMock()

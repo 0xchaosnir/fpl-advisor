@@ -3,6 +3,7 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from ..domain.constants import NOT_AVAILABLE_STATUSES
 from ..domain.captain import determine_captain, CaptainResult
 from ..domain.fixtures import FixturesModel
 from ..domain.minutes import MinutesModel
@@ -144,7 +145,7 @@ class AdviceService:
             return chance >= 75
         # NULL chance -> status proxy
         status = player_row.get("status", "u")
-        return status not in ("i", "s", "u", "n", "d")
+        return status not in NOT_AVAILABLE_STATUSES
 
     def get_engine_info(self) -> str:
         """Get a human-readable engine info string for output."""

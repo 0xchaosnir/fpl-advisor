@@ -87,10 +87,10 @@ def mock_db():
     conn.execute("INSERT INTO players (player_id, first_name, second_name, web_name, team_id, element_type, points_per_game, status, chance_of_playing_next_round, now_cost, ep_next) VALUES (1, 'Player', 'One', 'PlayerOne', 1, 3, 5.5, 'available', 100, 80, 5.5)")
     # player 2: chance=50 -> unavailable
     conn.execute("INSERT INTO players (player_id, first_name, second_name, web_name, team_id, element_type, points_per_game, status, chance_of_playing_next_round, now_cost, ep_next) VALUES (2, 'Player', 'Two', 'PlayerTwo', 1, 3, 5.5, 'injured', 50, 80, 0.0)")
-    # player 3: chance=NULL, status='i' -> unavailable
-    conn.execute("INSERT INTO players (player_id, first_name, second_name, web_name, team_id, element_type, points_per_game, status, chance_of_playing_next_round, now_cost, ep_next) VALUES (3, 'Player', 'Three', 'PlayerThree', 2, 4, 7.0, 'i', NULL, 90, 0.0)")
-    # player 4: chance=NULL, status='a' -> available
-    conn.execute("INSERT INTO players (player_id, first_name, second_name, web_name, team_id, element_type, points_per_game, status, chance_of_playing_next_round, now_cost, ep_next) VALUES (4, 'Player', 'Four', 'PlayerFour', 2, 4, 7.0, 'a', NULL, 90, 7.0)")
+    # player 3: chance=NULL, status='injured' -> unavailable
+    conn.execute("INSERT INTO players (player_id, first_name, second_name, web_name, team_id, element_type, points_per_game, status, chance_of_playing_next_round, now_cost, ep_next) VALUES (3, 'Player', 'Three', 'PlayerThree', 2, 4, 7.0, 'injured', NULL, 90, 0.0)")
+    # player 4: chance=NULL, status='available' -> available
+    conn.execute("INSERT INTO players (player_id, first_name, second_name, web_name, team_id, element_type, points_per_game, status, chance_of_playing_next_round, now_cost, ep_next) VALUES (4, 'Player', 'Four', 'PlayerFour', 2, 4, 7.0, 'available', NULL, 90, 7.0)")
 
     # Players for behavioral tests (5-6): captain and transfer
     # Injured high-PPG player (João Pedro analog)
@@ -211,16 +211,16 @@ class TestIsAvailableHelper:
         player = mock_db.get_player(2)  # chance=50
         assert service._is_available(player) is False
 
-    def test_is_available_chance_null_status_i(self, mock_db):
-        """Test 3: chance=NULL, status='i' -> False (injured proxy)."""
+    def test_is_available_chance_null_when_injured(self, mock_db):
+        """Test 3: chance=NULL, status='injured' -> False (injured proxy)."""
         service = AdviceService(mock_db, FixturesModel(mock_db), MinutesModel(mock_db), NaiveBaseline(mock_db))
-        player = mock_db.get_player(3)  # chance=NULL, status='i'
+        player = mock_db.get_player(3)  # chance=NULL, status='injured'
         assert service._is_available(player) is False
 
-    def test_is_available_chance_null_status_a(self, mock_db):
-        """Test 4: chance=NULL, status='a' -> True (available proxy)."""
+    def test_is_available_chance_null_when_available(self, mock_db):
+        """Test 4: chance=NULL, status='available' -> True (available proxy)."""
         service = AdviceService(mock_db, FixturesModel(mock_db), MinutesModel(mock_db), NaiveBaseline(mock_db))
-        player = mock_db.get_player(4)  # chance=NULL, status='a'
+        player = mock_db.get_player(4)  # chance=NULL, status='available'
         assert service._is_available(player) is True
 
 

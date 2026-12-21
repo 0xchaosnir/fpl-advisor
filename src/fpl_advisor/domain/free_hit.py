@@ -4,6 +4,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from scipy.optimize import milp, LinearConstraint, Bounds
 
+from .constants import NOT_AVAILABLE_STATUSES
 from ..data.db import Database
 from ..domain.fixtures import FixturesModel, TeamRatings
 from ..domain.minutes import MinutesModel
@@ -312,8 +313,8 @@ class FreeHitOptimizer:
                     continue
             else:
                 # No numeric chance - use status as proxy
-                effective_status = status if status else 'a'
-                if effective_status in ('i', 's', 'u', 'n', 'd'):
+                effective_status = status if status else 'available'
+                if effective_status in NOT_AVAILABLE_STATUSES:
                     # injured, suspended, unavailable, not in squad, doubtful
                     continue
 

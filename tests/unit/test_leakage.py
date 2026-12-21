@@ -201,11 +201,11 @@ def seeded_db(temp_db):
     # expected_goals_conceded, clearances_blocks_interceptions, recoveries, tackles,
     # defensive_contribution, updated_at
     # Player 100: Messi-style midfielder, 300 total points, regular starter
-    # Set status='i' (injured) with chance_of_playing_next_round = NULL
+    # Set status='injured' with chance_of_playing_next_round = NULL
     # This tests that in live mode, status reduces p_start, but in backtest_mode it's ignored
     player_vals = [
         100, 'Lionel', 'Messi', 'Messi', 1, 3, 100,     # cols 1-7
-        15.0, 2.67, 8.5, 7.0, 0, 0, 'i', None, None, '', # cols 8-17 (status='i', chance=NULL)
+        15.0, 2.67, 8.5, 7.0, 0, 0, 'injured', None, None, '', # cols 8-17 (status='injured', chance=NULL)
         None, '', 0, 0, 0, 0, 0, 300, 15, 12,             # cols 18-27 (10 columns)
         3, 2, 0, 0, 0, 0, 0, 0, 0, 0.8,                   # cols 28-37 (10 columns)
         0.5, 0.3, 0, 0, 0, 0, 0, 0, 0, 0,                 # cols 38-47 (10 columns)
@@ -320,15 +320,15 @@ def test_minutes_model_live_mode_reacts_to_status(seeded_db):
     """MinutesModel in LIVE mode (backtest_mode=False) MUST change when status changes.
 
     This proves backtest_mode is actually doing something.
-    Seeded data has status='i', so we change to 'a' (available) to show increase.
+    Seeded data has status='injured', so we change to 'available' to show increase.
     """
     minutes_model = MinutesModel(seeded_db)
 
-    # Predict minutes for GW10 in live mode - player starts with status='i'
+    # Predict minutes for GW10 in live mode - player starts with status='injured'
     pred_before = minutes_model.predict(100, 10, backtest_mode=False)
 
     # Change status to available - should increase predicted minutes
-    seeded_db.execute("UPDATE players SET status = 'a' WHERE player_id = 100")
+    seeded_db.execute("UPDATE players SET status = 'available' WHERE player_id = 100")
 
     pred_after = minutes_model.predict(100, 10, backtest_mode=False)
 
