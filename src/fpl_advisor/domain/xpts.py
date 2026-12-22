@@ -70,13 +70,15 @@ class XptsEngine:
         self.horizon = horizon_gws
         self.backtest_mode = backtest_mode
 
-        # Position averages for shrinkage
-        self._pos_avg_rates = {}
+        # Position averages for shrinkage (cached per GW)
+        self._pos_avg_rates_by_gw = {}
 
     def _compute_position_averages(self, current_gw: int):
         """Compute position-level average rates for shrinkage."""
-        if self._pos_avg_rates:
+        if current_gw in self._pos_avg_rates_by_gw:
             return
+
+        rates_by_etype = {}
 
         for etype in [1, 2, 3, 4]:
             players = self.db.fetchall(
@@ -91,7 +93,7 @@ class XptsEngine:
             )
 
             if not players:
-                self._pos_avg_rates[etype] = {
+                rates_by_etype[etype] = {
                     "goals_per_90": 0.0,
                     "assists_per_90": 0.0,
                     "cs_rate": 0.3,
@@ -122,7 +124,9 @@ class XptsEngine:
                 defcon_pts = 1.0 if pl.get("defensive_contribution", 0) >= 10 else 0.0
                 rates["defcon"].append(defcon_pts)
 
-            self._pos_avg_rates[etype] = {k: np.mean(v) if v else 0.0 for k, v in rates.items()}
+            rates_by_etype[etype] = {k: np.mean(v) if v else 0.0 for k, v in rates.items()}
+
+        self._pos_avg_rates_by_gw[current_gw] = rates_by_etype
 
     def _get_player_recent_stats(self, player_id: int, current_gw: int) -> List[Dict]:
         """Get recent GW stats for a player."""
@@ -170,7 +174,7 @@ class XptsEngine:
             total_weighted_mins += mins * w
 
         # Shrink toward position average
-        pos_avg = self._pos_avg_rates.get(etype, {})
+        pos_avg = self._pos_avg_rates_by_gw.get(current_gw, {}).get(etype, {})
         n_gws = len([s for s in stats if s.get("minutes", 0) > 0])
         if n_gws < self.lookback:
             shrink = (self.lookback - n_gws) / self.lookback * 0.5

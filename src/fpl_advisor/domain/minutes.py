@@ -34,11 +34,17 @@ class MinutesModel:
 
     def __init__(self, db: Database):
         self.db = db
-        self._position_avg_starts = {}
-        self._position_avg_mins = {}
+        self._position_avg_starts_by_gw = {}
+        self._position_avg_mins_by_gw = {}
 
     def _compute_position_averages(self, current_gw: int, lookback: int = 6):
-        """Compute position-level averages for shrinkage."""
+        """Compute position-level averages for shrinkage (cached per GW)."""
+        if current_gw in self._position_avg_starts_by_gw:
+            return
+
+        starts_by_etype = {}
+        mins_by_etype = {}
+
         for etype in [1, 2, 3, 4]:
             players = self.db.fetchall(
                 """SELECT pg.player_id, pg.minutes, pg.started
@@ -48,15 +54,18 @@ class MinutesModel:
                 (etype, current_gw, max(1, current_gw - lookback))
             )
             if not players:
-                self._position_avg_starts[etype] = 0.7
-                self._position_avg_mins[etype] = 60
+                starts_by_etype[etype] = 0.7
+                mins_by_etype[etype] = 60
                 continue
 
             starts = [p["started"] for p in players if p["started"] is not None]
             mins = [p["minutes"] for p in players if p["minutes"] > 0]
 
-            self._position_avg_starts[etype] = np.mean(starts) if starts else 0.7
-            self._position_avg_mins[etype] = np.mean(mins) if mins else 60
+            starts_by_etype[etype] = np.mean(starts) if starts else 0.7
+            mins_by_etype[etype] = np.mean(mins) if mins else 60
+
+        self._position_avg_starts_by_gw[current_gw] = starts_by_etype
+        self._position_avg_mins_by_gw[current_gw] = mins_by_etype
 
     def predict(self, player_id: int, current_gw: int, lookback: int = 6, backtest_mode: bool = False) -> MinutesPrediction:
         """Predict minutes for a player in the next gameweek.
@@ -75,8 +84,7 @@ class MinutesModel:
             )
 
         # Compute position averages if not cached
-        if not self._position_avg_starts:
-            self._compute_position_averages(current_gw, lookback)
+        self._compute_position_averages(current_gw, lookback)
 
         # Get recent GW stats
         recent_gws = list(range(max(1, current_gw - lookback), current_gw))
@@ -89,11 +97,11 @@ class MinutesModel:
         if not recent_stats:
             # No history - use position average with low confidence
             pos = player["element_type"]
-            p_start = self._position_avg_starts.get(pos, 0.5)
-            exp_mins = self._position_avg_mins.get(pos, 60)
+            pos_starts = self._position_avg_starts_by_gw.get(current_gw, {}).get(pos, 0.5)
+            pos_mins = self._position_avg_mins_by_gw.get(current_gw, {}).get(pos, 60)
             return MinutesPrediction(
-                player_id=player_id, p_start=p_start, expected_minutes=exp_mins,
-                expected_minutes_total=p_start * exp_mins, confidence="low",
+                player_id=player_id, p_start=pos_starts, expected_minutes=pos_mins,
+                expected_minutes_total=pos_starts * pos_mins, confidence="low",
                 recent_starts=0, total_gws=0
             )
 
@@ -126,15 +134,15 @@ class MinutesModel:
             exp_mins = np.mean([s["minutes"] for s in started_stats])
         else:
             pos = player["element_type"]
-            exp_mins = self._position_avg_mins.get(pos, 60)
+            exp_mins = self._position_avg_mins_by_gw.get(current_gw, {}).get(pos, 60)
 
         # Shrink toward position average for small samples
         total_gws = len(recent_stats)
         if total_gws < lookback:
             pos = player["element_type"]
             shrink = (lookback - total_gws) / lookback * 0.5
-            p_start = p_start * (1 - shrink) + self._position_avg_starts.get(pos, 0.7) * shrink
-            exp_mins = exp_mins * (1 - shrink) + self._position_avg_mins.get(pos, 60) * shrink
+            p_start = p_start * (1 - shrink) + self._position_avg_starts_by_gw.get(current_gw, {}).get(pos, 0.7) * shrink
+            exp_mins = exp_mins * (1 - shrink) + self._position_avg_mins_by_gw.get(current_gw, {}).get(pos, 60) * shrink
 
         # Check for long injury reset (live mode only)
         if not backtest_mode:
