@@ -280,7 +280,7 @@ class AdviceService:
                     break
 
         # Bank from the single budget source of truth (latest my_gw <= GW).
-        bank = self.db.current_budget(2219909, gameweek).bank
+        bank = self.db.current_budget(self.entry_id, gameweek).bank
 
         # Calculate free transfers
         # This would come from free_transfers.py in production

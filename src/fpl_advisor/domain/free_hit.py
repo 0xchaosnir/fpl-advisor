@@ -51,15 +51,17 @@ class FreeHitOptimizer:
         fixtures_model: FixturesModel,
         minutes_model: MinutesModel,
         xpts_engine: XptsEngine,
+        entry_id: int = 2219909,
     ):
         self.db = db
         self.fixtures = fixtures_model
         self.minutes = minutes_model
         self.xpts = xpts_engine
+        self.entry_id = entry_id
 
     def get_budget(self, as_of_gw: int = 15) -> float:
         """Get total available budget in £m from single budget source of truth."""
-        return self.db.current_budget(2219909, as_of_gw).total
+        return self.db.current_budget(self.entry_id, as_of_gw).total
 
     def get_fixture_info(self, gw: int, team_id: int) -> Tuple[str, float, float, float, float]:
         """Get fixture info for a team in gameweek.
@@ -338,7 +340,7 @@ class FreeHitOptimizer:
         return est.mean
 
 
-def plan_freehit(gw: int) -> dict:
+def plan_freehit(gw: int, entry_id: int = 2219909) -> dict:
     """Main entry point for Free Hit optimizer."""
     from fpl_advisor.data.db import Database
     from fpl_advisor.domain.fixtures import FixturesModel
@@ -350,5 +352,5 @@ def plan_freehit(gw: int) -> dict:
     minutes = MinutesModel(db)
     xpts = get_xpts_engine(db, FixturesModel(db), MinutesModel(db))
 
-    optimizer = FreeHitOptimizer(Database(), FixturesModel(db), MinutesModel(db), get_xpts_engine(db, FixturesModel(db), MinutesModel(db)))
+    optimizer = FreeHitOptimizer(db, fixtures, minutes, xpts, entry_id=entry_id)
     return optimizer.build_lineup(gw)

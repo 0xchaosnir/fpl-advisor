@@ -3,6 +3,7 @@
 import sqlite3
 import tempfile
 from pathlib import Path
+from collections import namedtuple
 
 import pytest
 
@@ -10,6 +11,7 @@ from fpl_advisor.services.advise import AdviceService
 from fpl_advisor.domain.fixtures import FixturesModel
 from fpl_advisor.domain.minutes import MinutesModel
 from fpl_advisor.domain.xpts import NaiveBaseline
+from unittest.mock import patch
 
 
 @pytest.fixture
@@ -176,7 +178,6 @@ def mock_db():
                 c.row_factory = sqlite3.Row
                 r = c.execute("SELECT bank, value, total FROM my_gameweek WHERE gameweek = ?", (gameweek,)).fetchone()
                 if r:
-                    from collections import namedtuple
                     Budget = namedtuple('Budget', ['bank', 'value', 'total'])
                     return Budget(bank=r['bank']/10.0, value=r['value']/10.0, total=r['total']/10.0)
                 return None
@@ -248,6 +249,7 @@ class TestBehavioralInjuryFilter:
             # All recommended captains must be available
             assert service._is_available(player), f"Captain alternative {opt.name} is injured/unavailable"
 
+
     def test_transfer_in_excludes_injured(self, mock_db):
         """Test 6: Injured high-xPts target (Saka, pid=20) must NOT appear in candidates_in.
         Palmer (pid=30) is the transfer-out candidate (lowest xPts in squad).
@@ -278,3 +280,54 @@ class TestBehavioralInjuryFilter:
         for cand in result.candidates_in:
             player = mock_db.get_player(cand.player_id)
             assert service._is_available(player), f"candidates_in contains unavailable player: {cand.name}"
+
+
+class TestEntryIdPassing:
+    """Test that entry_id is properly passed through to current_budget."""
+
+    def test_get_transfer_advice_uses_entry_id(self, mock_db):
+        """Test that get_transfer_advice passes the correct entry_id to current_budget."""
+        custom_entry_id = 999888
+        service = AdviceService(
+            mock_db,
+            FixturesModel(mock_db),
+            MinutesModel(mock_db),
+            NaiveBaseline(mock_db),
+            entry_id=custom_entry_id
+        )
+
+        original_current_budget = mock_db.current_budget
+        called_with = {}
+
+        def mock_current_budget(entry_id, gameweek):
+            called_with['entry_id'] = entry_id
+            called_with['gameweek'] = gameweek
+            return original_current_budget(entry_id, gameweek)
+
+        with patch.object(mock_db, 'current_budget', side_effect=mock_current_budget):
+            service.get_transfer_advice(16)
+
+        assert called_with['entry_id'] == custom_entry_id, f"Expected entry_id {custom_entry_id}, got {called_with.get('entry_id')}"
+
+    def test_get_transfer_advice_default_entry_id(self, mock_db):
+        """Test that default entry_id (2219909) is used when not specified."""
+        service = AdviceService(
+            mock_db,
+            FixturesModel(mock_db),
+            MinutesModel(mock_db),
+            NaiveBaseline(mock_db)
+            # No entry_id specified, should use default 2219909
+        )
+
+        called_with = {}
+
+        def mock_current_budget(entry_id, gameweek):
+            called_with['entry_id'] = entry_id
+            called_with['gameweek'] = gameweek
+            Budget = namedtuple('Budget', ['bank', 'value', 'total'])
+            return Budget(bank=1.0, value=100.0, total=101.0)
+
+        with patch.object(mock_db, 'current_budget', side_effect=mock_current_budget):
+            service.get_transfer_advice(16)
+
+        assert called_with['entry_id'] == 2219909, f"Expected default entry_id 2219909, got {called_with.get('entry_id')}"
