@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS teams (
     strength_defence_home INTEGER,
     strength_defence_away INTEGER,
     pulse_id INTEGER,
+    fetched_at TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS players (
     recoveries INTEGER,
     tackles INTEGER,
     defensive_contribution INTEGER,
+    fetched_at TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (team_id) REFERENCES teams(team_id)
 );
@@ -160,6 +162,7 @@ CREATE TABLE IF NOT EXISTS my_picks (
     multiplier INTEGER NOT NULL,
     is_captain BOOLEAN NOT NULL DEFAULT 0,
     is_vice_captain BOOLEAN NOT NULL DEFAULT 0,
+    fetched_at TIMESTAMP,
     PRIMARY KEY (gameweek, slot),
     FOREIGN KEY (player_id) REFERENCES players(player_id)
 );
@@ -189,6 +192,7 @@ CREATE TABLE IF NOT EXISTS my_transfers (
     out_price INTEGER NOT NULL,
     in_price INTEGER NOT NULL,
     time TIMESTAMP NOT NULL,
+    fetched_at TIMESTAMP,
     FOREIGN KEY (out_player_id) REFERENCES players(player_id),
     FOREIGN KEY (in_player_id) REFERENCES players(player_id)
 );
@@ -302,12 +306,13 @@ class Database:
     # Teams
     def upsert_team(self, team: Dict[str, Any]) -> None:
         """Insert or update team."""
+        import datetime
         sql = """
         INSERT INTO teams (team_id, name, short_name, strength_overall_home,
                            strength_overall_away, strength_attack_home,
                            strength_attack_away, strength_defence_home,
-                           strength_defence_away, pulse_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           strength_defence_away, pulse_id, fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(team_id) DO UPDATE SET
             name=excluded.name,
             short_name=excluded.short_name,
@@ -318,19 +323,83 @@ class Database:
             strength_defence_home=excluded.strength_defence_home,
             strength_defence_away=excluded.strength_defence_away,
             pulse_id=excluded.pulse_id,
+            fetched_at=excluded.fetched_at,
             updated_at=CURRENT_TIMESTAMP
         """
+        fetched_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.execute(sql, (
             team["id"], team["name"], team["short_name"],
             team.get("strength_overall_home"), team.get("strength_overall_away"),
             team.get("strength_attack_home"), team.get("strength_attack_away"),
             team.get("strength_defence_home"), team.get("strength_defence_away"),
             team.get("pulse_id"),
+            fetched_at,
         ))
 
     # Players
     def upsert_player(self, player: Dict[str, Any]) -> None:
         """Insert or update player."""
+        import datetime
+
+        # Map status to string
+        status_map = {"a": "available", "i": "injured", "s": "suspended", "u": "unavailable", "n": "not_in_squad", "d": "doubtful"}
+        status = status_map.get(player.get("status", "u"), player.get("status", "u"))
+
+        fetched_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+        # Build complete player record with defaults
+        p = {
+            "id": player["id"],
+            "first_name": player.get("first_name", ""),
+            "second_name": player.get("second_name", ""),
+            "web_name": player.get("web_name", ""),
+            "team": player.get("team", 1),
+            "element_type": player.get("element_type", 3),
+            "now_cost": player.get("now_cost", 0),
+            "selected_by_percent": float(player.get("selected_by_percent", 0)),
+            "form": float(player.get("form", 0)),
+            "points_per_game": float(player.get("points_per_game", 0)),
+            "ep_next": float(player.get("ep_next", 0)),
+            "ep_this": float(player.get("ep_this", 0)),
+            "event_points": player.get("event_points", 0),
+            "status": status,
+            "chance_of_playing_next_round": player.get("chance_of_playing_next_round"),
+            "chance_of_playing_this_round": player.get("chance_of_playing_this_round"),
+            "news": player.get("news", ""),
+            "news_added": player.get("news_added"),
+            "photo": player.get("photo", ""),
+            "dreamteam_count": player.get("dreamteam_count", 0),
+            "in_dreamteam": player.get("in_dreamteam", False),
+            "removed": player.get("removed", False),
+            "special": player.get("special", False),
+            "total_points": player.get("total_points", 0),
+            "goals_scored": player.get("goals_scored", 0),
+            "assists": player.get("assists", 0),
+            "clean_sheets": player.get("clean_sheets", 0),
+            "goals_conceded": player.get("goals_conceded", 0),
+            "own_goals": player.get("own_goals", 0),
+            "penalties_saved": player.get("penalties_saved", 0),
+            "penalties_missed": player.get("penalties_missed", 0),
+            "yellow_cards": player.get("yellow_cards", 0),
+            "red_cards": player.get("red_cards", 0),
+            "saves": player.get("saves", 0),
+            "bonus": player.get("bonus", 0),
+            "bps": player.get("bps", 0),
+            "influence": float(player.get("influence", 0)),
+            "creativity": float(player.get("creativity", 0)),
+            "threat": float(player.get("threat", 0)),
+            "ict_index": float(player.get("ict_index", 0)),
+            "starts": player.get("starts", 0),
+            "expected_goals": float(player.get("expected_goals", 0)),
+            "expected_assists": float(player.get("expected_assists", 0)),
+            "expected_goal_involvements": float(player.get("expected_goal_involvements", 0)),
+            "expected_goals_conceded": float(player.get("expected_goals_conceded", 0)),
+            "clearances_blocks_interceptions": player.get("clearances_blocks_interceptions", 0),
+            "recoveries": player.get("recoveries", 0),
+            "tackles": player.get("tackles", 0),
+            "defensive_contribution": player.get("defensive_contribution", 0),
+        }
+
         sql = """
         INSERT INTO players (player_id, first_name, second_name, web_name, team_id,
                              element_type, now_cost, selected_by_percent, form,
@@ -346,8 +415,8 @@ class Database:
                              expected_goals, expected_assists,
                              expected_goal_involvements, expected_goals_conceded,
                              clearances_blocks_interceptions, recoveries,
-                             tackles, defensive_contribution)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             tackles, defensive_contribution, fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(player_id) DO UPDATE SET
             first_name=excluded.first_name,
             second_name=excluded.second_name,
@@ -397,54 +466,33 @@ class Database:
             recoveries=excluded.recoveries,
             tackles=excluded.tackles,
             defensive_contribution=excluded.defensive_contribution,
+            fetched_at=excluded.fetched_at,
             updated_at=CURRENT_TIMESTAMP
         """
-        # Map status to string
-        status_map = {"a": "available", "i": "injured", "s": "suspended", "u": "unavailable", "n": "not_in_squad", "d": "doubtful"}
-        status = status_map.get(player.get("status", "u"), player.get("status", "u"))
+
+        fetched_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
         self.execute(sql, (
-            player["id"], player["first_name"], player["second_name"],
-            player["web_name"], player["team"], player["element_type"],
-            player["now_cost"], float(player.get("selected_by_percent", 0)),
-            float(player.get("form", 0)), float(player.get("points_per_game", 0)),
-            float(player.get("ep_next", 0)), float(player.get("ep_this", 0)),
-            player.get("event_points", 0), status,
-            player.get("chance_of_playing_next_round"),
-            player.get("chance_of_playing_this_round"),
-            player.get("news", ""),
-            player.get("news_added"),
-            player.get("photo", ""),
-            player.get("dreamteam_count", 0),
-            player.get("in_dreamteam", False),
-            player.get("removed", False),
-            player.get("special", False),
-            player.get("total_points", 0),
-            player.get("goals_scored", 0),
-            player.get("assists", 0),
-            player.get("clean_sheets", 0),
-            player.get("goals_conceded", 0),
-            player.get("own_goals", 0),
-            player.get("penalties_saved", 0),
-            player.get("penalties_missed", 0),
-            player.get("yellow_cards", 0),
-            player.get("red_cards", 0),
-            player.get("saves", 0),
-            player.get("bonus", 0),
-            player.get("bps", 0),
-            float(player.get("influence", 0)),
-            float(player.get("creativity", 0)),
-            float(player.get("threat", 0)),
-            float(player.get("ict_index", 0)),
-            player.get("starts", 0),
-            float(player.get("expected_goals", 0)),
-            float(player.get("expected_assists", 0)),
-            float(player.get("expected_goal_involvements", 0)),
-            float(player.get("expected_goals_conceded", 0)),
-            player.get("clearances_blocks_interceptions", 0),
-            player.get("recoveries", 0),
-            player.get("tackles", 0),
-            player.get("defensive_contribution", 0),
+            player["id"], p["first_name"], p["second_name"],
+            p["web_name"], p["team"], p["element_type"],
+            p["now_cost"], p["selected_by_percent"], p["form"], p["points_per_game"],
+            p["ep_next"], p["ep_this"], p["event_points"], status,
+            p.get("chance_of_playing_next_round"),
+            p.get("chance_of_playing_this_round"),
+            p["news"], p.get("news_added"),
+            p["photo"], p["dreamteam_count"],
+            p["in_dreamteam"], p["removed"],
+            p["special"], p["total_points"],
+            p["goals_scored"], p["assists"], p["clean_sheets"], p["goals_conceded"],
+            p["own_goals"], p["penalties_saved"], p["penalties_missed"],
+            p["yellow_cards"], p["red_cards"], p["saves"], p["bonus"], p["bps"],
+            p["influence"], p["creativity"], p["threat"], p["ict_index"],
+            p["starts"],
+            p["expected_goals"], p["expected_assists"],
+            p["expected_goal_involvements"], p["expected_goals_conceded"],
+            p["clearances_blocks_interceptions"], p["recoveries"],
+            p["tackles"], p["defensive_contribution"],
+            fetched_at,
         ))
 
     # Fixtures
@@ -547,19 +595,23 @@ class Database:
     # My picks
     def upsert_my_pick(self, pick: Dict[str, Any]) -> None:
         """Insert or update my pick."""
+        import datetime
         sql = """
         INSERT INTO my_picks (gameweek, slot, player_id, multiplier,
-                              is_captain, is_vice_captain)
-        VALUES (?, ?, ?, ?, ?, ?)
+                              is_captain, is_vice_captain, fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(gameweek, slot) DO UPDATE SET
             player_id=excluded.player_id,
             multiplier=excluded.multiplier,
             is_captain=excluded.is_captain,
-            is_vice_captain=excluded.is_vice_captain
+            is_vice_captain=excluded.is_vice_captain,
+            fetched_at=excluded.fetched_at
         """
+        fetched_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.execute(sql, (
             pick["gameweek"], pick["slot"], pick["player_id"],
             pick["multiplier"], pick["is_captain"], pick["is_vice_captain"],
+            fetched_at,
         ))
 
     # My GW
@@ -597,15 +649,18 @@ class Database:
     # My transfers
     def insert_my_transfer(self, transfer: Dict[str, Any]) -> None:
         """Insert my transfer."""
+        import datetime
         sql = """
         INSERT INTO my_transfers (gameweek, out_player_id, in_player_id,
-                                  out_price, in_price, time)
-        VALUES (?, ?, ?, ?, ?, ?)
+                                  out_price, in_price, time, fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """
+        fetched_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.execute(sql, (
             transfer["gameweek"], transfer["out_player_id"],
             transfer["in_player_id"], transfer["out_price"],
             transfer["in_price"], transfer["time"],
+            fetched_at,
         ))
 
     # Snapshots
