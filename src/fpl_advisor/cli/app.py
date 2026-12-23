@@ -264,19 +264,31 @@ def fetch(
                     all_player_ids.add(pick["player_id"])
 
             console.print(f"Fetching element-summary for {len(all_player_ids)} players...")
+            es_ok = 0
+            es_fail = 0
             for i, player_id in enumerate(sorted(all_player_ids), 1):
                 console.print(f"  [{i}/{len(all_player_ids)}] Player {player_id}...", end=" ")
                 try:
                     summary = await fetcher.fetch_element_summary(player_id)
                     normalizer.normalize_element_summary(summary)
                     console.print("[green]OK[/green]")
+                    es_ok += 1
                 except Exception as e:
                     console.print(f"[red]FAILED: {e}[/red]")
+                    es_fail += 1
 
+            total = es_ok + es_fail
+            if total > 0:
+                console.print(f"element-summary: {es_ok}/{total} succeeded")
+            if es_fail > 0 and es_ok == 0:
+                console.print("[red]All element-summary fetches failed[/red]")
+                return 1
             console.print("[green]Fetch complete![/green]")
+            return 0
 
     import asyncio
-    asyncio.run(_fetch())
+    exit_code = asyncio.run(_fetch())
+    raise typer.Exit(exit_code)
 
 
 @app.command()
