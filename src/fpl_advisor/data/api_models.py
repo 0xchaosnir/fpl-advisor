@@ -240,11 +240,11 @@ class EntryHistoryEvent(BaseModel):
     event: int
     points: int
     total_points: int
-    rank: int
-    rank_sort: int
-    overall_rank: int
-    percentile_rank: int
-    overall_rank_percentage: str
+    rank: Optional[int] = None
+    rank_sort: Optional[int] = None
+    overall_rank: Optional[int] = None
+    percentile_rank: Optional[int] = None
+    overall_rank_percentage: Optional[str] = None
     bank: int
     value: int
     event_transfers: int

@@ -1,0 +1,16 @@
+from fpl_advisor.data.api_models import EntryHistoryEvent
+
+
+def test_entry_history_event_accepts_none_rank_fields():
+    data = {
+        "event": 16, "points": 50, "total_points": 900,
+        "rank": None, "rank_sort": None, "overall_rank": None,
+        "percentile_rank": None, "overall_rank_percentage": None,
+        "bank": 50, "value": 1000,
+        "event_transfers": 0, "event_transfers_cost": 0,
+        "points_on_bench": 0,
+    }
+    ev = EntryHistoryEvent(**data)  # must not raise
+    assert ev.rank_sort is None
+    assert ev.percentile_rank is None
+    assert ev.overall_rank_percentage is None
