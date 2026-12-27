@@ -972,6 +972,7 @@ def plan(
 
     if subcommand == "captain":
         _display_captain_plan(console, base_squad, format, advice_service, applied_transfers, gw_context, ctx.settings.model_version)
+        return  # _display_captain_plan handles all output format branches
 
     elif subcommand == "transfers":
         transfers_advice = advice_service.get_transfer_advice(gw)
