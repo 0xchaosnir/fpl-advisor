@@ -72,3 +72,35 @@ Caveat: does NOT reinstate the fixture factor. Vaastav backtest said D
 (fixture factor alone) is a drag. XptsEngine wins as a combined model —
 the minutes component is probably doing the work. Follow-up: isolate the
 fixture component by testing XptsEngine with _opponent_factor forced to 1.0.
+
+## 2026-12-28 — Element-summary fetch failure fixed
+
+Since 2026-12-23 every `fpl fetch` ended with `element-summary: 0/44 succeeded`
+and exit code 1. Root cause: the `ElementSummary` Pydantic model required 15
+player metadata fields (id, first_name, web_name, team, status, now_cost,
+...) that the FPL `/api/element-summary/{player_id}/` endpoint does not return.
+The API returns only `{fixtures, history, history_past}`. So every
+fetch_element_summary call failed validation, and after 5 failures the
+circuit breaker opened — all 44 failed.
+
+Fix (commit 71f585e):
+- Make all 15 metadata fields Optional in `ElementSummary`; add `fixtures`
+- Remove `upsert_player(...)` call from `normalize_element_summary` — the
+  metadata is not in this API response, and upserting it would overwrite
+  good bootstrap-static data with Nones. Same fix applied to
+  `normalize_element_summary_from_file`
+- Add `player_id: Optional[int] = None` param to `normalize_element_summary`
+  (caller already has it in scope); `summary.id` replaced by `pid`
+- Update both call sites in `cli/app.py` (refresh + fetch commands)
+
+Verified: fetch now prints `element-summary: 44/44 succeeded` and
+`Fetch complete!`, exit code 0.
+
+## 2026-12-28 — CLI plan captain UnboundLocalError fixed
+
+`fpl plan captain` (default `--format rich`) crashed with `UnboundLocalError:
+output`. Root cause: `plan()`'s `if subcommand == "captain"` branch called
+`_display_captain_plan()` (which handles all output formats internally) but
+did not `return`. Code fell through to the format-handling block at the
+bottom, where `output` is undefined for the captain path. Fix (commit
+3de916c): added `return` after the call.
