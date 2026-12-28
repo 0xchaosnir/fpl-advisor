@@ -1,4 +1,4 @@
-from fpl_advisor.data.api_models import EntryHistoryEvent
+from fpl_advisor.data.api_models import EntryHistoryEvent, ElementSummary
 
 
 def test_entry_history_event_accepts_none_rank_fields():
@@ -14,3 +14,15 @@ def test_entry_history_event_accepts_none_rank_fields():
     assert ev.rank_sort is None
     assert ev.percentile_rank is None
     assert ev.overall_rank_percentage is None
+
+
+def test_element_summary_accepts_minimal_api_response():
+    data = {
+        "fixtures": [],
+        "history": [{"round": 1, "minutes": 90, "total_points": 6}],
+        "history_past": [],
+    }
+    es = ElementSummary(**data)  # must not raise
+    assert es.id is None
+    assert len(es.history) == 1
+    assert es.fixtures == []

@@ -205,26 +205,27 @@ class Element(BaseModel):
 class ElementSummary(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    id: int
-    first_name: str
-    second_name: str
-    web_name: str
-    team: int
-    element_type: int
-    now_cost: int
-    selected_by_percent: str
-    form: str
-    points_per_game: str
-    ep_next: str
-    ep_this: str
-    event_points: int
-    status: str
+    id: Optional[int] = None
+    first_name: Optional[str] = None
+    second_name: Optional[str] = None
+    web_name: Optional[str] = None
+    team: Optional[int] = None
+    element_type: Optional[int] = None
+    now_cost: Optional[int] = None
+    selected_by_percent: Optional[str] = None
+    form: Optional[str] = None
+    points_per_game: Optional[str] = None
+    ep_next: Optional[str] = None
+    ep_this: Optional[str] = None
+    event_points: Optional[int] = None
+    status: Optional[str] = None
     chance_of_playing_next_round: Optional[int] = None
     chance_of_playing_this_round: Optional[int] = None
-    news: str
+    news: Optional[str] = None
     news_added: Optional[datetime] = None
     history: List[Dict[str, Any]] = []
     history_past: List[Dict[str, Any]] = []
+    fixtures: List[Dict[str, Any]] = []
 
 
 class Pick(BaseModel):

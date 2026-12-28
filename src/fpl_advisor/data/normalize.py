@@ -163,11 +163,12 @@ class Normalizer:
             })
         logger.info("Normalized transfers", count=len(transfers))
 
-    def normalize_element_summary(self, summary: ElementSummary) -> None:
+    def normalize_element_summary(self, summary: ElementSummary, player_id: Optional[int] = None) -> None:
         """Normalize element summary - populates player_gw from history array."""
-        # Update player data
-        player_data = summary.model_dump(exclude={"history", "history_past"})
-        self.db.upsert_player(player_data)
+        pid = player_id if player_id is not None else summary.id
+        if pid is None:
+            logger.warning("Cannot normalize element summary - no player_id available")
+            return
 
         # Populate player_gw from history array for past gameweeks
         for entry in summary.history:
@@ -176,7 +177,7 @@ class Normalizer:
                 continue
 
             player_gw = {
-                "player_id": summary.id,
+                "player_id": pid,
                 "gameweek": gw,
                 "fixture_id": None,  # Would need additional mapping
                 "minutes": entry.get("minutes", 0),
@@ -204,7 +205,7 @@ class Normalizer:
             player_gw["fetched_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
             self.db.upsert_player_gw(player_gw)
 
-        logger.debug("Normalized element summary", player_id=summary.id, history_entries=len(summary.history))
+        logger.debug("Normalized element summary", player_id=pid, history_entries=len(summary.history))
 
     def normalize_element_summary_from_file(self, file_path: Path) -> None:
         """Normalize element summary from raw JSON file.
@@ -226,11 +227,6 @@ class Normalizer:
             player_id = int(dir_name.replace("element_summary_", ""))
         except ValueError:
             return
-
-        # Update player data
-        player_data = {k: v for k, v in data.items() if k not in ("history", "history_past", "fixtures")}
-        player_data["player_id"] = player_id
-        self.db.upsert_player(player_data)
 
         # Populate player_gw from history array
         for entry in data.get("history", []):

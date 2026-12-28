@@ -192,7 +192,7 @@ def refresh(
                 console.print(f"  [{i}/{len(all_player_ids)}] Player {player_id}...", end=" ")
                 try:
                     summary = await fetcher.fetch_element_summary(player_id)
-                    normalizer.normalize_element_summary(summary)
+                    normalizer.normalize_element_summary(summary, player_id=player_id)
                     console.print("[green]OK[/green]")
                 except Exception as e:
                     console.print(f"[red]FAILED: {e}[/red]")
@@ -270,7 +270,7 @@ def fetch(
                 console.print(f"  [{i}/{len(all_player_ids)}] Player {player_id}...", end=" ")
                 try:
                     summary = await fetcher.fetch_element_summary(player_id)
-                    normalizer.normalize_element_summary(summary)
+                    normalizer.normalize_element_summary(summary, player_id=player_id)
                     console.print("[green]OK[/green]")
                     es_ok += 1
                 except Exception as e:
