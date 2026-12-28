@@ -282,9 +282,9 @@ class AdviceService:
         # Bank from the single budget source of truth (latest my_gw <= GW).
         bank = self.db.current_budget(self.entry_id, gameweek).bank
 
-        # Calculate free transfers
-        # This would come from free_transfers.py in production
-        free_transfers = 1  # placeholder
+        # Calculate free transfers from stored history
+        ft_state = self._get_free_transfer_state(gameweek)
+        free_transfers = ft_state.free_transfers
 
         # Get starters
         starters = [p for p in picks if p["slot"] <= 11]
@@ -362,6 +362,29 @@ class AdviceService:
             per_gw_table=per_gw_table,
             reasons=["Based on horizon xPts over 5 GWs", "Shrinkage applied for small samples"],
         )
+
+    def _get_free_transfer_state(self, current_gw: int):
+        """Get free transfer state for a gameweek from stored history."""
+        from fpl_advisor.domain.free_transfers import calculate_free_transfers
+
+        my_gw_rows = self.db.fetchall(
+            "SELECT gameweek, bank, event_transfers, chip FROM my_gw WHERE gameweek < ? ORDER BY gameweek",
+            (current_gw,),
+        )
+        entry_history = [{"event": row["gameweek"], "bank": row["bank"]} for row in my_gw_rows]
+
+        entry_transfers = []
+        for row in my_gw_rows:
+            for _ in range(row["event_transfers"] or 0):
+                entry_transfers.append({"event": row["gameweek"]})
+
+        chips_used = [
+            {"event": row["gameweek"], "name": row["chip"]}
+            for row in my_gw_rows
+            if row["chip"] is not None
+        ]
+
+        return calculate_free_transfers(entry_history, entry_transfers, chips_used, current_gw)
 
     def compare_players(self, out_pid: int, in_pid: int, gameweek: int,
                         free_transfers: int = 1, bank: float = 0.0) -> TransferComparison:

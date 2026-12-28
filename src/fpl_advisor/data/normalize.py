@@ -138,7 +138,7 @@ class Normalizer:
                 "gameweek": event.event,
                 "points": event.points,
                 "transfers_cost": event.event_transfers_cost,
-                "chip": None,  # Not in history, from picks
+                "chip": None,
                 "bank": event.bank,
                 "value": event.value,
                 "rank": event.rank,
@@ -146,6 +146,14 @@ class Normalizer:
                 "total_points": event.total_points,
                 "event_transfers": event.event_transfers,
                 "points_on_bench": event.points_on_bench,
+            })
+
+        # Store chips played this season (from history.chips)
+        chips_by_gw = {c["event"]: c["name"] for c in history.chips if "event" in c}
+        for gw, chip_name in chips_by_gw.items():
+            self.db.upsert_my_gw({
+                "gameweek": gw,
+                "chip": chip_name,
             })
 
         logger.info("Normalized entry history", gameweeks=len(history.current))
