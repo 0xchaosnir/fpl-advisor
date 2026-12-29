@@ -1134,7 +1134,7 @@ def plan(
                     "position": comparison.out_player.position,
                     "team": comparison.out_player.team,
                     "price": comparison.out_player.price,
-                    "xpts_horizon": comparison.out_player.xpts_horizon,
+                    "xpts_5gw": comparison.out_player.xpts_5gw,
                     "ci_90": comparison.out_player.ci_90,
                 },
                 "in_player": {
@@ -1143,7 +1143,7 @@ def plan(
                     "position": comparison.in_player.position,
                     "team": comparison.in_player.team,
                     "price": comparison.in_player.price,
-                    "xpts_horizon": comparison.in_player.xpts_horizon,
+                    "xpts_5gw": comparison.in_player.xpts_5gw,
                     "ci_90": comparison.in_player.ci_90,
                 },
                 "xpts_gain": comparison.xpts_gain,
@@ -1261,8 +1261,8 @@ def plan(
         elif subcommand == "compare":
             comp = comparison
             console.print(f"GW{gw} Compare: {comp.out_player.name} -> {comp.in_player.name}")
-            console.print(f"  Out: {comp.out_player.name} ({comp.out_player.position}) - xPts: {comp.out_player.xpts_horizon:.1f}")
-            console.print(f"  In:  {comp.in_player.name} ({comp.in_player.position}) - xPts: {comp.in_player.xpts_horizon:.1f}")
+            console.print(f"  Out: {comp.out_player.name} ({comp.out_player.position}) - xPts: {comp.out_player.xpts_5gw:.1f}")
+            console.print(f"  In:  {comp.in_player.name} ({comp.in_player.position}) - xPts: {comp.in_player.xpts_5gw:.1f}")
             console.print(f"  xPts gain: {comp.xpts_gain:.1f} (CI: {comp.xpts_gain_ci[0]:.1f}-{comp.xpts_gain_ci[1]:.1f})")
             console.print(f"  Hit cost: {comp.hit_cost}")
             console.print(f"  Net gain: {comp.net_gain:.1f} (CI: {comp.net_gain_ci[0]:.1f}-{comp.net_gain_ci[1]:.1f})")

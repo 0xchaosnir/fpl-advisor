@@ -376,6 +376,9 @@ class AdviceService:
                 valid=False, validation_errors=["Player not found"],
             )
 
+        out_xpts_5gw = sum(self.xpts.predict_player_gw(out_pid, gw).mean for gw in range(gameweek, min(gameweek + 5, 39)))
+        in_xpts_5gw = sum(self.xpts.predict_player_gw(in_pid, gw).mean for gw in range(gameweek, min(gameweek + 5, 39)))
+
         return self._compare_transfer(
             TransferCandidate(
                 player_id=out_pid,
@@ -383,7 +386,8 @@ class AdviceService:
                 position=self._position_name(out_player["element_type"]),
                 team=self._team_name(out_player["team_id"]),
                 price=out_player["now_cost"] / 10.0,
-                xpts_horizon=self.xpts.predict_player_gw(out_pid, gameweek).mean,
+                xpts_next_gw=self.xpts.predict_player_gw(out_pid, gameweek).mean,
+                xpts_5gw=out_xpts_5gw,
                 ci_90=self.xpts.predict_player_gw(out_pid, gameweek).ci_90,
                 p_start=self.minutes.predict(out_pid, gameweek).p_start,
                 expected_minutes=self.minutes.predict(out_pid, gameweek).expected_minutes,
@@ -395,7 +399,8 @@ class AdviceService:
                 position=self._position_name(in_player["element_type"]),
                 team=self._team_name(in_player["team_id"]),
                 price=in_player["now_cost"] / 10.0,
-                xpts_horizon=self.xpts.predict_player_gw(in_pid, gameweek).mean,
+                xpts_next_gw=self.xpts.predict_player_gw(in_pid, gameweek).mean,
+                xpts_5gw=in_xpts_5gw,
                 ci_90=self.xpts.predict_player_gw(in_pid, gameweek).ci_90,
                 p_start=self.minutes.predict(in_pid, gameweek).p_start,
                 expected_minutes=self.minutes.predict(in_pid, gameweek).expected_minutes,
