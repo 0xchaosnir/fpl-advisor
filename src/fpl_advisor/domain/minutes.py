@@ -99,6 +99,8 @@ class MinutesModel:
             pos = player["element_type"]
             pos_starts = self._position_avg_starts_by_gw.get(current_gw, {}).get(pos, 0.5)
             pos_mins = self._position_avg_mins_by_gw.get(current_gw, {}).get(pos, 60)
+            if not backtest_mode:
+                pos_starts = self._apply_availability(player, pos_starts, pos_starts)
             return MinutesPrediction(
                 player_id=player_id, p_start=pos_starts, expected_minutes=pos_mins,
                 expected_minutes_total=pos_starts * pos_mins, confidence="low",
@@ -112,21 +114,8 @@ class MinutesModel:
         start_values = [1.0 if s.get("started", False) else 0.0 for s in recent_stats]
         p_start = np.average(start_values, weights=weights)
 
-        # Adjust for chance_of_playing_next_round (live mode only)
-        if not backtest_mode:
-            chance = player.get("chance_of_playing_next_round")
-            if chance is not None:
-                p_start = p_start * 0.7 + (chance / 100.0) * 0.3
-            else:
-                # No news - use status
-                status = player.get("status", "u")
-                if status == "available":
-                    p_start = p_start * 0.8 + 0.2  # available boost
-                elif status in NOT_AVAILABLE_STATUSES:
-                    p_start = p_start * 0.3  # injury/suspension risk
-        else:
-            # In backtest mode, chance is not defined
-            chance = None
+        # Availability is applied once, at the end (live mode only)
+        chance = None if backtest_mode else player.get("chance_of_playing_next_round")
 
         # Expected minutes given start
         started_stats = [s for s in recent_stats if s.get("started", False)]
@@ -146,7 +135,9 @@ class MinutesModel:
 
         # Check for long injury reset (live mode only)
         if not backtest_mode:
+            before_reset = p_start
             p_start, exp_mins = self._check_injury_reset(player, p_start, exp_mins, recent_stats)
+            p_start = self._apply_availability(player, p_start, before_reset)
 
         expected_total = p_start * exp_mins
 
@@ -169,6 +160,24 @@ class MinutesModel:
             recent_starts=recent_start_count,
             total_gws=total_gws,
         )
+
+    @staticmethod
+    def _apply_availability(player: Dict, p_start: float, unadjusted: float) -> float:
+        """Apply status and chance of playing to p_start (live mode only).
+
+        `unadjusted` is p_start before the news rules, so that a doubtful
+        player with no percentage is not penalised twice.
+        """
+        status = player.get("status")
+        chance = player.get("chance_of_playing_next_round")
+        # "doubtful" follows the percentage, so it is not zeroed here
+        if status in NOT_AVAILABLE_STATUSES - {"doubtful"}:
+            return 0.0
+        if chance is not None:
+            return p_start * chance / 100.0
+        if status == "doubtful":
+            return min(p_start, unadjusted * 0.5)
+        return p_start
 
     def _check_injury_reset(self, player: Dict, p_start: float, exp_mins: float, recent_stats: List) -> tuple:
         """Check for long injury or role change and reset predictions."""
